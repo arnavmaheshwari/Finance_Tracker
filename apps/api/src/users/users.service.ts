@@ -18,6 +18,22 @@ export class UsersService {
       throw new ForbiddenException('Admin access required');
   }
 
+  async list(actor: { sub: string; role: 'ADMIN' | 'USER' }) {
+    this.assertAdmin(actor);
+    return this.prisma.user.findMany({
+      where: { deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+  }
+
   async create(
     actor: { sub: string; role: 'ADMIN' | 'USER' },
     input: { name: string; email: string; temporaryPassword: string },

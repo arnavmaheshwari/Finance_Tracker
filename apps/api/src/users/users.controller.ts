@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   Patch,
   Post,
@@ -14,6 +15,11 @@ import { UsersService } from './users.service';
 @UseGuards(JwtAuthGuard)
 export class UsersController {
   constructor(private readonly users: UsersService) {}
+
+  @Get()
+  list(@Req() req: { user: { sub: string; role: 'ADMIN' | 'USER' } }) {
+    return this.users.list(req.user);
+  }
 
   @Post()
   create(

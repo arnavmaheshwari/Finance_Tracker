@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { MyMoneyService } from './my-money.service';
 
@@ -21,5 +22,32 @@ describe('MyMoneyService', () => {
 
     expect(result.lowBalanceAlerts).toHaveLength(1);
     expect(result.lowBalanceAlerts[0].bank).toBe('HDFC');
+  });
+
+  it('passes valid account transfers to the repository', async () => {
+    const repository = {
+      transfer: vi.fn(async () => ({ id: 'transfer-1' })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.transfer('user-a', {
+        fromAccountId: 'account-a',
+        toAccountId: 'account-b',
+        amount: 250,
+        description: 'Savings',
+      }),
+    ).resolves.toEqual({ id: 'transfer-1' });
+  });
+
+  it('rejects non-positive transfer amounts', async () => {
+    const service = new MyMoneyService({ transfer: vi.fn() } as never);
+    await expect(
+      service.transfer('user-a', {
+        fromAccountId: 'account-a',
+        toAccountId: 'account-b',
+        amount: 0,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -63,10 +63,13 @@ export class RemindersService {
     if (!RECURRENCES.includes(recurrence as (typeof RECURRENCES)[number])) {
       throw new BadRequestException('Invalid recurrence');
     }
+    const date = input.date !== undefined ? new Date(input.date) : undefined;
+    if (date && Number.isNaN(date.getTime()))
+      throw new BadRequestException('Invalid date');
     return this.repository.update(userId, id, {
       ...(input.title !== undefined ? { title: input.title.trim() } : {}),
       ...(input.amount !== undefined ? { amount: input.amount } : {}),
-      ...(input.date !== undefined ? { date: new Date(input.date) } : {}),
+      ...(date ? { date, nextOccurrence: date, snoozedUntil: null } : {}),
       ...(input.time !== undefined ? { time: input.time } : {}),
       recurrence,
       ...(input.notes !== undefined ? { notes: input.notes } : {}),

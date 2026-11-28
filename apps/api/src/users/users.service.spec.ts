@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PasswordService } from '../auth/password.service';
 import { UsersService } from './users.service';
 
@@ -20,5 +20,30 @@ describe('UsersService', () => {
         },
       ),
     ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('lists users for administrators', async () => {
+    const prisma = {
+      user: {
+        findMany: vi.fn(async () => [{ id: 'user-1', name: 'Admin' }]),
+      },
+    };
+    const service = new UsersService(prisma as never, new PasswordService());
+
+    await expect(
+      service.list({ sub: 'admin', role: 'ADMIN' }),
+    ).resolves.toEqual([{ id: 'user-1', name: 'Admin' }]);
+  });
+
+  it('deactivates another user and revokes refresh sessions', async () => {
+    const prisma = {
+      refreshSession: { updateMany: vi.fn(async () => ({ count: 1 })) },
+      user: { update: vi.fn(async () => ({ id: 'user-2', isActive: false })) },
+    };
+    const service = new UsersService(prisma as never, new PasswordService());
+
+    await expect(
+      service.deactivate({ sub: 'admin', role: 'ADMIN' }, 'user-2'),
+    ).resolves.toEqual({ id: 'user-2', isActive: false });
   });
 });

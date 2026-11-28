@@ -34,7 +34,7 @@ export class PaymentSourcesService {
     });
   }
 
-  update(
+  async update(
     userId: string,
     id: string,
     input: { name?: string; type?: string; metadata?: string },
@@ -45,7 +45,14 @@ export class PaymentSourcesService {
     ) {
       throw new BadRequestException('Invalid payment source type');
     }
-    return this.repository.update(userId, id, input);
+    const source = await this.repository.findById(userId, id);
+    if (!source) throw new BadRequestException('Payment source not found');
+    if (input.name !== undefined && !input.name.trim())
+      throw new BadRequestException('Name is required');
+    return this.repository.update(userId, id, {
+      ...input,
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+    });
   }
 
   async remove(userId: string, id: string) {

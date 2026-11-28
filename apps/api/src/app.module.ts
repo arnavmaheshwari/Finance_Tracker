@@ -10,6 +10,7 @@ import { RemindersModule } from './reminders/reminders.module';
 import { MyMoneyModule } from './my-money/my-money.module';
 import { MonthlyPlanModule } from './monthly-plan/monthly-plan.module';
 import { AiModule } from './ai/ai.module';
+import { AppController } from './app.controller';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { AiModule } from './ai/ai.module';
     MonthlyPlanModule,
     AiModule,
   ],
+  controllers: [AppController],
   providers: [PrismaService],
 })
 export class AppModule {}

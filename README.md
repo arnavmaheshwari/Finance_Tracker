@@ -112,6 +112,23 @@ To remove seed data, delete the seed records directly or reset the local databas
 
 ## Run the app
 
+For the simplest desktop use, run `start-finance-tracker.bat` or
+`start-finance-tracker.ps1` from the repository root. The launcher starts the API
+and web app in a PowerShell window and opens `http://localhost:5173/`.
+
+To start automatically after Windows sign-in:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows-startup.ps1
+```
+
+This creates a hidden Windows Task Scheduler entry named `Finance Tracker`.
+To remove it:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'Finance Tracker' -Confirm:$false
+```
+
 Start both the API and web app:
 
 ```powershell
