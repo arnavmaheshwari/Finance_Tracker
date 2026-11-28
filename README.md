@@ -54,6 +54,15 @@ corepack pnpm test
 corepack pnpm format:check
 ```
 
+To run the web E2E smoke test:
+
+```powershell
+corepack pnpm --dir apps/web e2e
+```
+
+The Playwright browser runtime must be installed locally once with
+`corepack pnpm --dir apps/web exec playwright install chromium`.
+
 The API runs on `http://localhost:3000`; the web app runs on
 `http://localhost:5173`.
 
@@ -83,6 +92,17 @@ redistributed here.
 | Testing Library                                               | MIT        |
 | Supertest                                                     | MIT        |
 | Playwright                                                    | Apache-2.0 |
+
+## CSV export
+
+Authenticated transaction exports are available at
+`GET /api/transactions/export` and include the active query filters.
+
+## Database reset
+
+For local development, reset from the API package with
+`pnpm prisma migrate reset`, then optionally run
+`pnpm prisma:seed`. Never run the seed in production.
 
 Run `pnpm licenses list --long` to audit installed package license metadata before
 new releases.

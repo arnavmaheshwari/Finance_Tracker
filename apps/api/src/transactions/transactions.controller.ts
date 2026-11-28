@@ -8,8 +8,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { TransactionFilters } from './transaction.repository';
 import { TransactionInput, TransactionsService } from './transactions.service';
@@ -29,6 +31,25 @@ export class TransactionsController {
       minAmount: query.minAmount ? Number(query.minAmount) : undefined,
       maxAmount: query.maxAmount ? Number(query.maxAmount) : undefined,
     });
+  }
+
+  @Get('export')
+  async export(
+    @Req() req: { user: { sub: string } },
+    @Query() query: TransactionFilters & Record<string, string>,
+    @Res() res: Response,
+  ) {
+    const csv = await this.service.exportCsv(req.user.sub, {
+      ...query,
+      minAmount: query.minAmount ? Number(query.minAmount) : undefined,
+      maxAmount: query.maxAmount ? Number(query.maxAmount) : undefined,
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="transactions.csv"',
+    );
+    res.send(csv);
   }
 
   @Post()

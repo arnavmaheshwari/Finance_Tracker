@@ -29,6 +29,37 @@ export class TransactionsService {
     return this.repository.findAll(userId, filters);
   }
 
+  async exportCsv(userId: string, filters: TransactionFilters) {
+    const transactions = await this.repository.findAll(userId, filters);
+    const escape = (value: unknown) => {
+      const text = value == null ? '' : String(value);
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const rows = [
+      [
+        'Date',
+        'Category',
+        'Sub-category',
+        'Type',
+        'Amount',
+        'Payment source',
+        'Note',
+        'Tags',
+      ],
+      ...transactions.map((transaction) => [
+        transaction.date.toISOString(),
+        transaction.category,
+        transaction.subCategory,
+        transaction.type,
+        Number(transaction.amount).toFixed(2),
+        transaction.paymentSource.name,
+        transaction.note || '',
+        transaction.tags || '',
+      ]),
+    ];
+    return rows.map((row) => row.map(escape).join(',')).join('\r\n');
+  }
+
   async create(userId: string, input: TransactionInput) {
     const normalized = await this.normalize(userId, input);
     return this.repository.create(userId, normalized);
