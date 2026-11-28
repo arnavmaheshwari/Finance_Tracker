@@ -3280,6 +3280,8 @@ function MyMoneyPage({ token }: { token: string }) {
   const [form, setForm] = useState<Record<string, string>>({});
   const [editingFund, setEditingFund] = useState<any>();
   const [fundAmount, setFundAmount] = useState('');
+  const [editingCash, setEditingCash] = useState<Source>();
+  const [cashBalance, setCashBalance] = useState('');
   const [editingDeposit, setEditingDeposit] = useState<any>();
   const [depositForm, setDepositForm] = useState<Record<string, string>>({});
   const [closingDeposit, setClosingDeposit] = useState<any>();
@@ -3361,6 +3363,27 @@ function MyMoneyPage({ token }: { token: string }) {
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not update fund amount');
+    }
+  };
+  const updateCashBalance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCash) {
+      setError('Select a cash balance to edit.');
+      return;
+    }
+    try {
+      await api(token, `/api/payment-sources/${editingCash.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ currentBalance: Number(cashBalance) }),
+      });
+      setEditingCash(undefined);
+      setCashBalance('');
+      setError('');
+      refresh();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not update cash balance',
+      );
     }
   };
   const updateDeposit = async (e: React.FormEvent) => {
@@ -3531,7 +3554,24 @@ function MyMoneyPage({ token }: { token: string }) {
                           </p>
                         )}
                       </div>
-                      <b>{currency(source.currentBalance)}</b>
+                      <div className="asset-row-actions">
+                        <b>{currency(source.currentBalance)}</b>
+                        {source.type === 'CASH' && (
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                              setEditingCash(source);
+                              setCashBalance(
+                                String(source.currentBalance ?? 0),
+                              );
+                              setError('');
+                            }}
+                          >
+                            Edit balance
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -3757,6 +3797,38 @@ function MyMoneyPage({ token }: { token: string }) {
                 }
               >
                 Complete transfer
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+      {editingCash && (
+        <div className="modal-backdrop">
+          <section className="modal">
+            <div className="modal-header">
+              <h2>Edit {editingCash.name} cash balance</h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setEditingCash(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="form-grid" onSubmit={updateCashBalance}>
+              <label>
+                Current balance (INR, ₹)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={cashBalance}
+                  onChange={(e) => setCashBalance(e.target.value)}
+                  required
+                />
+              </label>
+              <button className="primary-button wide" type="submit">
+                Save cash balance
               </button>
             </form>
           </section>
