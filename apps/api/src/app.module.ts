@@ -5,6 +5,7 @@ import { UsersModule } from './users/users.module';
 import { PrismaService } from './prisma/prisma.service';
 import { PaymentSourcesModule } from './payment-sources/payment-sources.module';
 import { TransactionsModule } from './transactions/transactions.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { TransactionsModule } from './transactions/transactions.module';
     UsersModule,
     PaymentSourcesModule,
     TransactionsModule,
+    DashboardModule,
   ],
   providers: [PrismaService],
 })

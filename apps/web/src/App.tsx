@@ -1,4 +1,16 @@
 import { useEffect, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
 interface PaymentSource {
   id: string;
@@ -15,6 +27,12 @@ export function App() {
   const [accessToken, setAccessToken] = useState('');
   const [sources, setSources] = useState<PaymentSource[]>([]);
   const [transactionCount, setTransactionCount] = useState(0);
+  const [dashboard, setDashboard] = useState<{
+    totals: { spend: number; transactionCount: number };
+    categoryBreakdown: Array<{ name: string; value: number }>;
+    sourceBreakdown: Array<{ name: string; value: number }>;
+    spendTrend: Array<{ date: string; value: number }>;
+  }>();
 
   useEffect(() => {
     if (!accessToken) return;
@@ -30,6 +48,11 @@ export function App() {
       .then((rows) =>
         setTransactionCount(Array.isArray(rows) ? rows.length : 0),
       );
+    fetch('/api/dashboard?range=MONTHLY', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then(setDashboard);
   }, [accessToken]);
 
   const submit = async (event: React.FormEvent) => {
@@ -91,7 +114,7 @@ export function App() {
 
   return (
     <main className="min-h-screen bg-slate-950 px-6 py-12 text-slate-50">
-      <section className="mx-auto max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
+      <section className="mx-auto max-w-5xl rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
         <h1 className="text-3xl font-semibold">Finance Tracker</h1>
         <p className="mt-2 text-sm text-slate-400">
           {mode === 'setup'
@@ -153,6 +176,62 @@ export function App() {
             <p className="mt-3 text-sm text-slate-400">
               {transactionCount} transaction(s) in history
             </p>
+            {dashboard ? (
+              <div className="mt-6 grid gap-4 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-800 p-4">
+                  <p className="text-sm text-slate-400">Monthly spend</p>
+                  <p className="mt-1 text-2xl font-semibold">
+                    INR {dashboard.totals.spend.toFixed(2)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-800 p-4">
+                  <p className="text-sm text-slate-400">Category split</p>
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={dashboard.categoryBreakdown}
+                          dataKey="value"
+                          nameKey="name"
+                          fill="#38bdf8"
+                        />
+                        <Tooltip />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 p-4">
+                  <p className="text-sm text-slate-400">Spend over time</p>
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={dashboard.spendTrend}>
+                        <XAxis dataKey="date" hide />
+                        <YAxis />
+                        <Tooltip />
+                        <Line
+                          type="monotone"
+                          dataKey="value"
+                          stroke="#38bdf8"
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 p-4">
+                  <p className="text-sm text-slate-400">Payment sources</p>
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={dashboard.sourceBreakdown}>
+                        <XAxis dataKey="name" />
+                        <YAxis />
+                        <Tooltip />
+                        <Bar dataKey="value" fill="#22c55e" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
         <button
