@@ -4,7 +4,6 @@ import { MonthlyPlanRepository } from './monthly-plan.repository';
 export interface MonthlyPlanCategoryInput {
   name: string;
   amount: number;
-  pluxeeAmount?: number;
 }
 
 export interface MonthlyPlanInput {
@@ -17,7 +16,7 @@ interface NormalizedMonthlyPlanInput extends Omit<
   MonthlyPlanInput,
   'categories'
 > {
-  categories: Array<MonthlyPlanCategoryInput & { pluxeeAmount: number }>;
+  categories: MonthlyPlanCategoryInput[];
 }
 
 @Injectable()
@@ -46,10 +45,7 @@ export class MonthlyPlanService {
   remaining(input: {
     pluxeeSalary: number | string | { toString(): string };
     savingsSalary: number | string | { toString(): string };
-    categories: Array<{
-      amount: number | string | { toString(): string };
-      pluxeeAmount?: number | string | { toString(): string };
-    }>;
+    categories: Array<{ amount: number | string | { toString(): string } }>;
   }) {
     const remaining = this.remainingBySource(input);
     return remaining.pluxee + remaining.savingsSalary;
@@ -58,22 +54,14 @@ export class MonthlyPlanService {
   remainingBySource(input: {
     pluxeeSalary: number | string | { toString(): string };
     savingsSalary: number | string | { toString(): string };
-    categories: Array<{
-      amount: number | string | { toString(): string };
-      pluxeeAmount?: number | string | { toString(): string };
-    }>;
+    categories: Array<{ amount: number | string | { toString(): string } }>;
   }) {
-    const pluxeePlanned = input.categories.reduce(
-      (sum, category) => sum + Number(category.pluxeeAmount || 0),
-      0,
-    );
     const savingsPlanned = input.categories.reduce(
-      (sum, category) =>
-        sum + Number(category.amount) - Number(category.pluxeeAmount || 0),
+      (sum, category) => sum + Number(category.amount),
       0,
     );
     return {
-      pluxee: Number(input.pluxeeSalary) - pluxeePlanned,
+      pluxee: Number(input.pluxeeSalary),
       savingsSalary: Number(input.savingsSalary) - savingsPlanned,
     };
   }
@@ -82,10 +70,7 @@ export class MonthlyPlanService {
     T extends {
       pluxeeSalary: number | string | { toString(): string };
       savingsSalary: number | string | { toString(): string };
-      categories: Array<{
-        amount: number | string | { toString(): string };
-        pluxeeAmount?: number | string | { toString(): string };
-      }>;
+      categories: Array<{ amount: number | string | { toString(): string } }>;
     },
   >(plan: T) {
     return {
@@ -130,17 +115,7 @@ export class MonthlyPlanService {
           `Amount for ${name} must be zero or more`,
         );
       }
-      const pluxeeAmount = category.pluxeeAmount ?? 0;
-      if (
-        !Number.isFinite(pluxeeAmount) ||
-        pluxeeAmount < 0 ||
-        pluxeeAmount > category.amount
-      ) {
-        throw new BadRequestException(
-          `Pluxee amount for ${name} must be between zero and the category amount`,
-        );
-      }
-      return { name, amount: category.amount, pluxeeAmount };
+      return { name, amount: category.amount };
     });
 
     return {

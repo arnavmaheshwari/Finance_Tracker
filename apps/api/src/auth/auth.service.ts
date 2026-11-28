@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { PasswordService } from './password.service';
@@ -43,10 +44,6 @@ export class AuthService {
   }
 
   async setupAdmin(input: { name: string; email: string; password: string }) {
-    const existing = await this.prisma.user.count({
-      where: { deletedAt: null },
-    });
-    if (existing > 0) throw new ConflictException('Setup is already complete');
     if (!this.passwords.validatePolicy(input.password)) {
       throw new BadRequestException(
         'Password must be at least 12 characters and include lowercase, uppercase, and a number',
@@ -54,14 +51,35 @@ export class AuthService {
     }
 
     const passwordHash = await this.passwords.hash(input.password);
-    const user = await this.prisma.user.create({
-      data: {
-        name: input.name.trim(),
-        email: input.email.trim().toLowerCase(),
-        passwordHash,
-        role: 'ADMIN',
-      },
-    });
+    const user = await this.prisma
+      .$transaction(
+        async (transaction) => {
+          const existing = await transaction.user.count({
+            where: { deletedAt: null },
+          });
+          if (existing > 0) {
+            throw new ConflictException('Setup is already complete');
+          }
+          return transaction.user.create({
+            data: {
+              name: input.name.trim(),
+              email: input.email.trim().toLowerCase(),
+              passwordHash,
+              role: 'ADMIN',
+            },
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2034'
+        ) {
+          throw new ConflictException('Setup is already complete');
+        }
+        throw error;
+      });
     return this.issueSession(user.id, user.email, 'ADMIN', false);
   }
 

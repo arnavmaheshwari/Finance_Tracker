@@ -89,6 +89,10 @@ const currency = (value: unknown) =>
     currency: 'INR',
     maximumFractionDigits: 2,
   }).format(Number(value || 0));
+const indianNumber = (value: number | string) =>
+  new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(
+    Number(value),
+  );
 
 const dateKey = (value: string | Date) => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -971,7 +975,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
     savingsSalary: 0,
   });
   const [categories, setCategories] = useState<
-    Array<{ name: string; amount: number; pluxeeAmount: number }>
+    Array<{ name: string; amount: number }>
   >([]);
   const [newCategory, setNewCategory] = useState('');
   const [dirty, setDirty] = useState(false);
@@ -989,7 +993,6 @@ function MonthlyPlanPage({ token }: { token: string }) {
           (p.categories || []).map((category: any) => ({
             name: category.name,
             amount: Number(category.amount || 0),
-            pluxeeAmount: Number(category.pluxeeAmount || 0),
           })),
         );
         setDirty(false);
@@ -1023,7 +1026,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
       setError('That budget category already exists.');
       return;
     }
-    setCategories([...categories, { name, amount: 0, pluxeeAmount: 0 }]);
+    setCategories([...categories, { name, amount: 0 }]);
     setNewCategory('');
     setDirty(true);
     setError('');
@@ -1032,13 +1035,8 @@ function MonthlyPlanPage({ token }: { token: string }) {
     (sum, category) => sum + (Number(category.amount) || 0),
     0,
   );
-  const plannedPluxee = categories.reduce(
-    (sum, category) => sum + (Number(category.pluxeeAmount) || 0),
-    0,
-  );
-  const plannedSavings = planned - plannedPluxee;
-  const remainingPluxee = Number(incomePlan.pluxeeSalary) - plannedPluxee;
-  const remainingSavings = Number(incomePlan.savingsSalary) - plannedSavings;
+  const remainingSavings = Number(incomePlan.savingsSalary) - planned;
+  const remainingPluxee = Number(incomePlan.pluxeeSalary);
   return (
     <>
       <PageHeader
@@ -1130,37 +1128,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
                           const amount = Number(e.target.value);
                           setCategories(
                             categories.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? {
-                                    ...item,
-                                    amount,
-                                    pluxeeAmount: Math.min(
-                                      item.pluxeeAmount,
-                                      amount,
-                                    ),
-                                  }
-                                : item,
-                            ),
-                          );
-                          setDirty(true);
-                        }}
-                      />
-                    </label>
-                    <label>
-                      Paid from Pluxee
-                      <input
-                        type="number"
-                        min="0"
-                        max={category.amount}
-                        step="0.01"
-                        value={category.pluxeeAmount}
-                        onChange={(e) => {
-                          const pluxeeAmount = Number(e.target.value);
-                          setCategories(
-                            categories.map((item, itemIndex) =>
-                              itemIndex === index
-                                ? { ...item, pluxeeAmount }
-                                : item,
+                              itemIndex === index ? { ...item, amount } : item,
                             ),
                           );
                           setDirty(true);
@@ -1202,8 +1170,8 @@ function MonthlyPlanPage({ token }: { token: string }) {
           <aside className="plan-summary">
             <p>Savings salary</p>
             <h2>{currency(incomePlan.savingsSalary)}</h2>
-            <p>Planned from savings salary</p>
-            <h3>{currency(plannedSavings)}</h3>
+            <p>Planned categories (from savings salary)</p>
+            <h3>{currency(planned)}</h3>
             <p>Remaining savings salary</p>
             <h2 className={remainingSavings < 0 ? 'negative' : 'positive'}>
               {currency(remainingSavings)}
@@ -1211,12 +1179,12 @@ function MonthlyPlanPage({ token }: { token: string }) {
             <hr />
             <p>Pluxee salary</p>
             <h2>{currency(incomePlan.pluxeeSalary)}</h2>
-            <p>Planned from Pluxee</p>
-            <h3>{currency(plannedPluxee)}</h3>
-            <p>Remaining Pluxee</p>
-            <h2 className={remainingPluxee < 0 ? 'negative' : 'positive'}>
-              {currency(remainingPluxee)}
-            </h2>
+            <p>Pluxee remaining (not allocated to categories)</p>
+            <h2 className="positive">{currency(remainingPluxee)}</h2>
+            <small>
+              Budget categories are deducted from savings salary; Pluxee is
+              tracked separately.
+            </small>
           </aside>
         </div>
       )}
@@ -1641,6 +1609,9 @@ function AIPage({ token }: { token: string }) {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<any>();
+  const [insights, setInsights] = useState('');
+  const [insightsError, setInsightsError] = useState('');
+  const [insightsLoading, setInsightsLoading] = useState(false);
   useEffect(() => {
     Promise.all([
       api<Source[]>(token, '/api/payment-sources'),
@@ -1681,6 +1652,66 @@ function AIPage({ token }: { token: string }) {
       setMessage(e instanceof Error ? e.message : 'AI proposal unavailable');
     } finally {
       setLoading(false);
+    }
+  };
+  const generateInsights = async () => {
+    setInsightsLoading(true);
+    setInsightsError('');
+    setInsights('');
+    try {
+      const transactions = await api<TransactionRow[]>(
+        token,
+        '/api/transactions',
+      );
+      const month = dateKey(new Date()).slice(0, 7);
+      const monthlyDebits = transactions.filter(
+        (transaction) =>
+          transaction.type === 'DEBIT' &&
+          dateKey(transaction.date).slice(0, 7) === month,
+      );
+      const categoryTotals: Record<string, number> = {};
+      const subCategoryTotals: Record<string, number> = {};
+      let totalSpend = 0;
+      for (const transaction of monthlyDebits) {
+        const amount = Number(transaction.amount);
+        totalSpend += amount;
+        categoryTotals[transaction.category] =
+          (categoryTotals[transaction.category] || 0) + amount;
+        subCategoryTotals[transaction.subCategory] =
+          (subCategoryTotals[transaction.subCategory] || 0) + amount;
+      }
+      const roundAmount = (amount: number) => Math.round(amount * 100) / 100;
+      const topSubCategories = Object.fromEntries(
+        Object.entries(subCategoryTotals)
+          .sort(([, first], [, second]) => second - first)
+          .slice(0, 5)
+          .map(([name, amount]) => [name, roundAmount(amount)]),
+      );
+      const result = await api<{ insights: string }>(
+        token,
+        '/api/ai/insights',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            month,
+            totalSpend: roundAmount(totalSpend),
+            categoryTotals: Object.fromEntries(
+              Object.entries(categoryTotals).map(([name, amount]) => [
+                name,
+                roundAmount(amount),
+              ]),
+            ),
+            topSubCategories,
+          }),
+        },
+      );
+      setInsights(result.insights);
+    } catch (e) {
+      setInsightsError(
+        e instanceof Error ? e.message : 'Could not generate insights',
+      );
+    } finally {
+      setInsightsLoading(false);
     }
   };
   const confirm = async () => {
@@ -1729,14 +1760,14 @@ function AIPage({ token }: { token: string }) {
     <>
       <PageHeader
         title="AI Assistant"
-        subtitle="Turn a sentence into a reviewed transaction"
+        subtitle="Review transactions and explore local Ollama spending insights"
       />
       <div className="ai-layout">
         <section className="panel ai-chat">
           <div className="ai-status">
             <span className={status?.available ? 'online' : 'offline'} />
             {status?.available
-              ? 'Ollama available'
+              ? `Ollama connected · ${status.model} installed`
               : `Ollama unavailable${status?.reason ? ` · ${status.reason}` : ''} · manual entry still works`}
           </div>
           <div className="chat-empty">
@@ -1868,6 +1899,39 @@ function AIPage({ token }: { token: string }) {
           )}
         </aside>
       </div>
+      <section className="panel ai-insights-panel">
+        <div className="ai-insights-heading">
+          <div>
+            <h2>Monthly spending insights</h2>
+            <p>
+              Ollama analyzes this month’s debit totals and category breakdown;
+              transaction notes are not sent.
+            </p>
+            <p>
+              The first analysis may take up to 3 minutes while the model loads.
+            </p>
+          </div>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={generateInsights}
+            disabled={!status?.available || insightsLoading}
+          >
+            {insightsLoading ? 'Analyzing…' : 'Generate insights'}
+          </button>
+        </div>
+        {!status?.available && (
+          <p className="muted">
+            Insights require Ollama to be available. Check the status above.
+          </p>
+        )}
+        {insightsError && <div className="error-box">{insightsError}</div>}
+        {insights && (
+          <div className="insights-result" role="status">
+            {insights}
+          </div>
+        )}
+      </section>
     </>
   );
 }
@@ -1976,7 +2040,7 @@ function DashboardPage({
             <ResponsiveContainer>
               <LineChart data={data.spendTrend}>
                 <XAxis dataKey="date" hide />
-                <YAxis width={48} />
+                <YAxis width={84} tickFormatter={indianNumber} />
                 <Tooltip formatter={(v) => currency(v)} />
                 <Line
                   type="monotone"
@@ -3371,9 +3435,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     >
                       <div>
                         <strong>{a.nickname || a.bank}</strong>
-                        <p>
-                          {a.bank} · Minimum balance {currency(minimum)}
-                        </p>
+                        <p>Minimum balance {currency(minimum)}</p>
                         {belowMinimum && (
                           <small className="asset-warning">
                             Below minimum by {currency(minimum - balance)}
@@ -3519,7 +3581,7 @@ function MyMoneyPage({ token }: { token: string }) {
               <h2>Mutual funds</h2>
               {data.funds.length ? (
                 data.funds.map((f: any) => (
-                  <div className="asset-row" key={f.id}>
+                  <div className="asset-row fund-row" key={f.id}>
                     <div>
                       <strong>{f.name}</strong>
                       <p>

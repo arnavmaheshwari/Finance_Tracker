@@ -16,6 +16,7 @@ export class AiController {
   insights(
     @Body()
     body: {
+      month?: string;
       totalSpend?: number;
       categoryTotals?: Record<string, number>;
       topSubCategories?: Record<string, number>;

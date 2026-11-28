@@ -36,6 +36,78 @@ describe('OllamaService', () => {
     );
   });
 
+  it('generates prose insights without forcing Ollama JSON mode', async () => {
+    process.env.OLLAMA_HOST = '127.0.0.1';
+    process.env.OLLAMA_PORT = '11434';
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+      const body = JSON.parse(String(options.body));
+      expect(body).not.toHaveProperty('format');
+      return new Response(JSON.stringify({ response: 'Three insights.' }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const service = new OllamaService();
+
+    await expect(
+      service.insights({
+        month: '2026-11',
+        totalSpend: 100,
+        categoryTotals: { NEEDS: 100 },
+      }),
+    ).resolves.toEqual({ insights: 'Three insights.' });
+    expect(fetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:11434/api/generate',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('explains when Ollama insight generation times out', async () => {
+    process.env.OLLAMA_HOST = '127.0.0.1';
+    process.env.OLLAMA_PORT = '11434';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted', 'AbortError');
+      }),
+    );
+    const service = new OllamaService();
+
+    await expect(service.insights({ month: '2026-11' })).rejects.toThrow(
+      'Ollama insights timed out after 180 seconds',
+    );
+  });
+
+  it('keeps strict JSON mode for transaction proposals', async () => {
+    process.env.OLLAMA_HOST = '127.0.0.1';
+    process.env.OLLAMA_PORT = '11434';
+    const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+      expect(JSON.parse(String(options.body))).toHaveProperty('format', 'json');
+      return new Response(
+        JSON.stringify({
+          response: JSON.stringify({
+            amount: 125,
+            category: 'NEEDS',
+            subCategory: 'Food',
+            sourceName: 'UPI',
+            date: '2026-11-15',
+            type: 'DEBIT',
+          }),
+        }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetch);
+    const service = new OllamaService();
+
+    await expect(
+      service.proposeNaturalLanguage('Spent 125 on food via UPI'),
+    ).resolves.toMatchObject({
+      confirmed: false,
+      proposal: { amount: 125, subCategory: 'Food' },
+    });
+  });
+
   it('rejects empty natural-language entries', async () => {
     process.env.OLLAMA_HOST = '127.0.0.1';
     process.env.OLLAMA_PORT = '11434';

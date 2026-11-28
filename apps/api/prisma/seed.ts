@@ -1,5 +1,4 @@
 import { PrismaClient } from '@prisma/client';
-import * as bcrypt from 'bcrypt';
 import { config } from 'dotenv';
 
 config({ path: '../../.env' });
@@ -11,29 +10,15 @@ async function main() {
     throw new Error('Seed script is DEV-ONLY and cannot run in production');
   }
 
-  let seedAdmin = await prisma.user.findFirst({
+  const seedAdmin = await prisma.user.findFirst({
     where: { role: 'ADMIN', deletedAt: null },
     orderBy: { createdAt: 'asc' },
   });
 
   if (!seedAdmin) {
-    const devAccount = await prisma.user.findUnique({
-      where: { email: 'dev@finance-tracker.local' },
-    });
-    if (devAccount) {
-      throw new Error(
-        'The development email is already in use by a non-admin account.',
-      );
-    }
-
-    seedAdmin = await prisma.user.create({
-      data: {
-        name: 'Dev Admin',
-        email: 'dev@finance-tracker.local',
-        passwordHash: await bcrypt.hash('DevAdmin123!', 12),
-        role: 'ADMIN',
-      },
-    });
+    throw new Error(
+      'Create an administrator with First-run setup before running the development seed.',
+    );
   }
 
   const sources = [

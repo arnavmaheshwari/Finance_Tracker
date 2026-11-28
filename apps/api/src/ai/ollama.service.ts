@@ -11,6 +11,8 @@ const ProposedTransactionSchema = z.object({
   note: z.string().optional(),
 });
 
+const GENERATION_TIMEOUT_MS = 180_000;
+
 @Injectable()
 export class OllamaService {
   async status() {
@@ -58,6 +60,7 @@ export class OllamaService {
   }
 
   async insights(summary: {
+    month?: string;
     totalSpend?: number;
     categoryTotals?: Record<string, number>;
     topSubCategories?: Record<string, number>;
@@ -68,12 +71,19 @@ export class OllamaService {
       );
     }
     const prompt =
-      'Analyze this aggregated personal-finance summary. Do not infer identities, merchants, or raw notes. ' +
+      `Analyze this aggregated personal-finance summary for ${summary.month || 'the current month'}. ` +
+      'Do not infer identities, merchants, or raw notes. ' +
       `Return 3 concise observations: ${JSON.stringify(summary)}`;
     try {
-      return { insights: await this.generate(this.baseUrl(), prompt, 600) };
-    } catch {
-      throw new ServiceUnavailableException('Ollama is unreachable');
+      return {
+        insights: await this.generate(
+          this.baseUrl(),
+          prompt,
+          GENERATION_TIMEOUT_MS,
+        ),
+      };
+    } catch (error) {
+      throw this.generationFailure(error, 'insights');
     }
   }
 
@@ -91,7 +101,12 @@ export class OllamaService {
       'Do not include extra text. Entry: ' +
       text;
     try {
-      const raw = await this.generate(this.baseUrl(), prompt, 600);
+      const raw = await this.generate(
+        this.baseUrl(),
+        prompt,
+        GENERATION_TIMEOUT_MS,
+        'json',
+      );
       const jsonText = raw
         .replace(/^```(?:json)?/i, '')
         .replace(/```$/i, '')
@@ -104,9 +119,12 @@ export class OllamaService {
           'Ollama returned an invalid transaction proposal',
         );
       }
-      throw new ServiceUnavailableException(
-        'Ollama is unreachable or returned invalid JSON',
-      );
+      if (error instanceof SyntaxError) {
+        throw new ServiceUnavailableException(
+          'Ollama returned invalid JSON for the transaction proposal',
+        );
+      }
+      throw this.generationFailure(error, 'transaction proposal');
     }
   }
 
@@ -117,7 +135,25 @@ export class OllamaService {
     return `http://${process.env.OLLAMA_HOST}:${process.env.OLLAMA_PORT}`;
   }
 
-  private async generate(baseUrl: string, prompt: string, timeoutMs: number) {
+  private generationFailure(error: unknown, operation: string) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return new ServiceUnavailableException(
+        `Ollama ${operation} timed out after ${GENERATION_TIMEOUT_MS / 1000} seconds. The model may still be loading; try again.`,
+      );
+    }
+    return new ServiceUnavailableException(
+      error instanceof Error
+        ? `Ollama ${operation} failed: ${error.message}`
+        : `Ollama ${operation} failed`,
+    );
+  }
+
+  private async generate(
+    baseUrl: string,
+    prompt: string,
+    timeoutMs: number,
+    format?: 'json',
+  ) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -128,7 +164,7 @@ export class OllamaService {
           model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
           prompt,
           stream: false,
-          format: 'json',
+          ...(format ? { format } : {}),
         }),
         signal: controller.signal,
       });

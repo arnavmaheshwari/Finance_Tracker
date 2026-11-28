@@ -18,11 +18,7 @@ export class MonthlyPlanRepository {
     data: {
       pluxeeSalary: number;
       savingsSalary: number;
-      categories: Array<{
-        name: string;
-        amount: number;
-        pluxeeAmount: number;
-      }>;
+      categories: Array<{ name: string; amount: number }>;
     },
   ) {
     const { categories, ...planData } = data;
