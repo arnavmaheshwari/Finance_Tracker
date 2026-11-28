@@ -46,6 +46,9 @@ const isBankBackedSource = (source?: Source) =>
     source && ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(source.type),
   );
 
+const supportsLinkedAccount = (source?: Source) =>
+  isBankBackedSource(source) || source?.type === 'CREDIT_CARD';
+
 const sourceLabel = (source: Source) => {
   if (isBankBackedSource(source) || source.currentBalance == null) {
     return source.name;
@@ -97,6 +100,71 @@ const dateKey = (value: string | Date) => {
   const part = (type: string) =>
     parts.find((item) => item.type === type)?.value || '';
   return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+type TransactionRow = {
+  amount: number | string;
+  date: string | Date;
+  category: string;
+  subCategory: string;
+  type: string;
+  paymentSourceId?: string;
+  paymentSource?: { id?: string; name?: string };
+  account?: { nickname?: string | null; bank: string } | null;
+};
+
+export const groupTransactionRows = (rows: TransactionRow[]) => {
+  const grouped = new Map<
+    string,
+    {
+      date: string;
+      category: string;
+      subCategory: string;
+      type: string;
+      paymentSourceId: string;
+      paymentSourceName: string;
+      amountCents: number;
+      count: number;
+      accounts: Set<string>;
+    }
+  >();
+  for (const row of rows) {
+    const day = dateKey(row.date);
+    const subCategoryKey = row.subCategory.trim().toLocaleLowerCase();
+    const sourceId = row.paymentSourceId || row.paymentSource?.id || '';
+    const key = JSON.stringify([
+      day,
+      row.category,
+      subCategoryKey,
+      sourceId || row.paymentSource?.name || '',
+      row.type,
+    ]);
+    let group = grouped.get(key);
+    if (!group) {
+      group = {
+        date: day,
+        category: row.category,
+        subCategory: row.subCategory,
+        type: row.type,
+        paymentSourceId: sourceId,
+        paymentSourceName: row.paymentSource?.name || '—',
+        amountCents: 0,
+        count: 0,
+        accounts: new Set<string>(),
+      };
+      grouped.set(key, group);
+    }
+    group.amountCents += Math.round(Number(row.amount) * 100);
+    group.count += 1;
+    if (row.account) {
+      group.accounts.add(row.account.nickname || row.account.bank);
+    }
+  }
+  return [...grouped.values()].map(({ amountCents, accounts, ...group }) => ({
+    ...group,
+    amount: amountCents / 100,
+    accounts: [...accounts],
+  }));
 };
 
 const dateKeyFromParts = (year: number, month: number, day: number) =>
@@ -903,10 +971,10 @@ function MonthlyPlanPage({ token }: { token: string }) {
     savingsSalary: 0,
   });
   const [categories, setCategories] = useState<
-    Array<{ name: string; amount: number }>
+    Array<{ name: string; amount: number; pluxeeAmount: number }>
   >([]);
   const [newCategory, setNewCategory] = useState('');
-  const [remaining, setRemaining] = useState<number>();
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -921,9 +989,10 @@ function MonthlyPlanPage({ token }: { token: string }) {
           (p.categories || []).map((category: any) => ({
             name: category.name,
             amount: Number(category.amount || 0),
+            pluxeeAmount: Number(category.pluxeeAmount || 0),
           })),
         );
-        setRemaining(Number(p.remaining || 0));
+        setDirty(false);
         setError('');
       })
       .catch((e) => setError(e.message))
@@ -932,11 +1001,11 @@ function MonthlyPlanPage({ token }: { token: string }) {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const p = await api<any>(token, `/api/monthly-plan?month=${month}`, {
+      await api<any>(token, `/api/monthly-plan?month=${month}`, {
         method: 'PUT',
         body: JSON.stringify({ ...incomePlan, categories }),
       });
-      setRemaining(p.remaining);
+      setDirty(false);
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save plan');
@@ -954,16 +1023,22 @@ function MonthlyPlanPage({ token }: { token: string }) {
       setError('That budget category already exists.');
       return;
     }
-    setCategories([...categories, { name, amount: 0 }]);
+    setCategories([...categories, { name, amount: 0, pluxeeAmount: 0 }]);
     setNewCategory('');
+    setDirty(true);
     setError('');
   };
   const planned = categories.reduce(
     (sum, category) => sum + (Number(category.amount) || 0),
     0,
   );
-  const income =
-    Number(incomePlan.pluxeeSalary) + Number(incomePlan.savingsSalary);
+  const plannedPluxee = categories.reduce(
+    (sum, category) => sum + (Number(category.pluxeeAmount) || 0),
+    0,
+  );
+  const plannedSavings = planned - plannedPluxee;
+  const remainingPluxee = Number(incomePlan.pluxeeSalary) - plannedPluxee;
+  const remainingSavings = Number(incomePlan.savingsSalary) - plannedSavings;
   return (
     <>
       <PageHeader
@@ -994,12 +1069,13 @@ function MonthlyPlanPage({ token }: { token: string }) {
                   min="0"
                   step="0.01"
                   value={incomePlan.pluxeeSalary}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setIncomePlan({
                       ...incomePlan,
                       pluxeeSalary: Number(e.target.value),
-                    })
-                  }
+                    });
+                    setDirty(true);
+                  }}
                 />
               </label>
               <label>
@@ -1009,12 +1085,13 @@ function MonthlyPlanPage({ token }: { token: string }) {
                   min="0"
                   step="0.01"
                   value={incomePlan.savingsSalary}
-                  onChange={(e) =>
+                  onChange={(e) => {
                     setIncomePlan({
                       ...incomePlan,
                       savingsSalary: Number(e.target.value),
-                    })
-                  }
+                    });
+                    setDirty(true);
+                  }}
                 />
               </label>
               <div className="form-grid">
@@ -1038,7 +1115,10 @@ function MonthlyPlanPage({ token }: { token: string }) {
               </div>
               {categories.length ? (
                 categories.map((category, index) => (
-                  <div className="asset-row" key={`${category.name}-${index}`}>
+                  <div
+                    className="plan-category-row"
+                    key={`${category.name}-${index}`}
+                  >
                     <label>
                       {category.name}
                       <input
@@ -1046,28 +1126,59 @@ function MonthlyPlanPage({ token }: { token: string }) {
                         min="0"
                         step="0.01"
                         value={category.amount}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const amount = Number(e.target.value);
                           setCategories(
                             categories.map((item, itemIndex) =>
                               itemIndex === index
-                                ? { ...item, amount: Number(e.target.value) }
+                                ? {
+                                    ...item,
+                                    amount,
+                                    pluxeeAmount: Math.min(
+                                      item.pluxeeAmount,
+                                      amount,
+                                    ),
+                                  }
                                 : item,
                             ),
-                          )
-                        }
+                          );
+                          setDirty(true);
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Paid from Pluxee
+                      <input
+                        type="number"
+                        min="0"
+                        max={category.amount}
+                        step="0.01"
+                        value={category.pluxeeAmount}
+                        onChange={(e) => {
+                          const pluxeeAmount = Number(e.target.value);
+                          setCategories(
+                            categories.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, pluxeeAmount }
+                                : item,
+                            ),
+                          );
+                          setDirty(true);
+                        }}
                       />
                     </label>
                     <button
                       className="icon-button"
                       type="button"
                       aria-label={`Remove ${category.name} category`}
-                      onClick={() =>
+                      onClick={() => {
                         setCategories(
                           categories.filter(
                             (_, itemIndex) => itemIndex !== index,
                           ),
-                        )
-                      }
+                        );
+                        setDirty(true);
+                      }}
                     >
                       ×
                     </button>
@@ -1079,24 +1190,32 @@ function MonthlyPlanPage({ token }: { token: string }) {
                   detail="Add the categories you want to plan for."
                 />
               )}
-              <button className="primary-button wide" type="submit">
+              <button
+                className="primary-button wide"
+                type="submit"
+                disabled={!dirty}
+              >
                 Save monthly plan
               </button>
             </form>
           </section>
           <aside className="plan-summary">
-            <p>Monthly income</p>
-            <h2>{currency(income)}</h2>
+            <p>Savings salary</p>
+            <h2>{currency(incomePlan.savingsSalary)}</h2>
+            <p>Planned from savings salary</p>
+            <h3>{currency(plannedSavings)}</h3>
+            <p>Remaining savings salary</p>
+            <h2 className={remainingSavings < 0 ? 'negative' : 'positive'}>
+              {currency(remainingSavings)}
+            </h2>
             <hr />
-            <p>Planned spending</p>
-            <h3>{currency(planned)}</h3>
-            <p>Remaining</p>
-            <h2
-              className={
-                (remaining ?? income - planned) < 0 ? 'negative' : 'positive'
-              }
-            >
-              {currency(remaining ?? income - planned)}
+            <p>Pluxee salary</p>
+            <h2>{currency(incomePlan.pluxeeSalary)}</h2>
+            <p>Planned from Pluxee</p>
+            <h3>{currency(plannedPluxee)}</h3>
+            <p>Remaining Pluxee</p>
+            <h2 className={remainingPluxee < 0 ? 'negative' : 'positive'}>
+              {currency(remainingPluxee)}
             </h2>
           </aside>
         </div>
@@ -1618,7 +1737,7 @@ function AIPage({ token }: { token: string }) {
             <span className={status?.available ? 'online' : 'offline'} />
             {status?.available
               ? 'Ollama available'
-              : 'Ollama unavailable · manual entry still works'}
+              : `Ollama unavailable${status?.reason ? ` · ${status.reason}` : ''} · manual entry still works`}
           </div>
           <div className="chat-empty">
             <div className="ai-orb">✦</div>
@@ -1784,7 +1903,7 @@ function DashboardPage({
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
-  const [assets, setAssets] = useState(0);
+  const [liquidAmount, setLiquidAmount] = useState(0);
   const [due, setDue] = useState(0);
   const refresh = async () => {
     setError('');
@@ -1797,7 +1916,18 @@ function DashboardPage({
       ]);
       setData(d);
       setCount(Array.isArray(t) ? t.length : 0);
-      setAssets(Number(a?.totals?.allAssets || 0));
+      const trackedLiquid = (a?.paymentSources || [])
+        .filter((source: Source) => source.type !== 'CREDIT_CARD')
+        .reduce(
+          (sum: number, source: Source) =>
+            sum + Number(source.currentBalance || 0),
+          0,
+        );
+      setLiquidAmount(
+        Number(a?.totals?.savings || 0) +
+          Number(a?.totals?.fixedDeposits || 0) +
+          trackedLiquid,
+      );
       setDue(Array.isArray(r) ? r.length : 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load dashboard');
@@ -1827,7 +1957,11 @@ function DashboardPage({
           tone="blue"
         />
         <Stat label="Transactions" value={String(count)} tone="violet" />
-        <Stat label="Total assets" value={currency(assets)} tone="green" />
+        <Stat
+          label="Liquid balances"
+          value={currency(liquidAmount)}
+          tone="green"
+        />
         <Stat label="Due reminders" value={String(due)} tone="amber" />
       </div>
       <div className="dashboard-grid">
@@ -1951,6 +2085,11 @@ function TransactionsPage({ token }: { token: string }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [monthFilter, setMonthFilter] = useState(() =>
+    dateKey(new Date()).slice(0, 7),
+  );
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -1958,6 +2097,7 @@ function TransactionsPage({ token }: { token: string }) {
   const [paste, setPaste] = useState('');
   const refresh = () => {
     setLoading(true);
+    setError('');
     api<any[]>(token, '/api/transactions')
       .then(setRows)
       .catch((e) => setError(e.message))
@@ -1965,6 +2105,9 @@ function TransactionsPage({ token }: { token: string }) {
   };
   useEffect(() => {
     refresh();
+    api<Source[]>(token, '/api/payment-sources')
+      .then(setSources)
+      .catch((e) => setError(e.message));
     window.addEventListener('ft-refresh', refresh);
     return () => window.removeEventListener('ft-refresh', refresh);
   }, [token]);
@@ -1981,11 +2124,48 @@ function TransactionsPage({ token }: { token: string }) {
         .catch((e) => setError(e.message));
     }
   }, [bulkOpen, token]);
-  const filtered = rows.filter((r) =>
-    `${r.note || ''} ${r.subCategory} ${r.category} ${r.paymentSource?.name || ''}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const filtered = rows.filter((row) => {
+    const accountName = row.account
+      ? row.account.nickname || row.account.bank
+      : '';
+    const matchesSearch =
+      `${row.note || ''} ${row.subCategory} ${row.category} ${row.paymentSource?.name || ''} ${accountName}`
+        .toLowerCase()
+        .includes(search.toLowerCase());
+    return (
+      dateKey(row.date).startsWith(monthFilter) &&
+      (!categoryFilter || row.category === categoryFilter) &&
+      (!sourceFilter || row.paymentSourceId === sourceFilter) &&
+      matchesSearch
+    );
+  });
+  const groupedRows = groupTransactionRows(filtered);
+  const categoryTotals = {
+    WANTS: 0,
+    NEEDS: 0,
+    INVESTMENTS: 0,
+  };
+  for (const row of rows) {
+    if (
+      row.type === 'DEBIT' &&
+      dateKey(row.date).startsWith(monthFilter) &&
+      row.category in categoryTotals
+    ) {
+      categoryTotals[row.category as keyof typeof categoryTotals] += Math.round(
+        Number(row.amount) * 100,
+      );
+    }
+  }
+  const monthlyTotal =
+    Object.values(categoryTotals).reduce((sum, amount) => sum + amount, 0) /
+    100;
+  const monthLabel = new Date(
+    `${monthFilter}-01T00:00:00.000Z`,
+  ).toLocaleDateString('en-IN', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
   const parseCsv = (text: string) => {
     const lines = text.trim().split(/\r?\n/).filter(Boolean);
     if (!lines.length) return [];
@@ -2084,8 +2264,8 @@ function TransactionsPage({ token }: { token: string }) {
           type: r.type,
           amount: Number(r.amount),
           paymentSourceId: source?.id || '',
-          ...(isBankBackedSource(source)
-            ? { accountId: r.accountId || '' }
+          ...(supportsLinkedAccount(source) && r.accountId
+            ? { accountId: r.accountId }
             : {}),
           note: r.note || undefined,
           tags: [],
@@ -2161,8 +2341,55 @@ function TransactionsPage({ token }: { token: string }) {
           </div>
         }
       />
+      <section className="panel monthly-totals">
+        <div className="panel-title">
+          <div>
+            <p>{monthLabel} spending</p>
+            <h2>{currency(monthlyTotal)}</h2>
+          </div>
+        </div>
+        <div className="category-total-grid">
+          {Object.entries(categoryTotals).map(([category, amount]) => (
+            <div key={category}>
+              <span>{category}</span>
+              <strong>{currency(amount / 100)}</strong>
+            </div>
+          ))}
+        </div>
+      </section>
       <section className="panel table-panel">
         <div className="table-toolbar">
+          <input
+            type="month"
+            aria-label="Filter by month"
+            value={monthFilter}
+            onChange={(e) =>
+              setMonthFilter(e.target.value || dateKey(new Date()).slice(0, 7))
+            }
+          />
+          <select
+            aria-label="Filter by category"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="">All categories</option>
+            <option value="WANTS">Wants</option>
+            <option value="NEEDS">Needs</option>
+            <option value="INVESTMENTS">Investments</option>
+            <option value="INCOME">Income</option>
+          </select>
+          <select
+            aria-label="Filter by payment source"
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+          >
+            <option value="">All payment sources</option>
+            {sources.map((source) => (
+              <option key={source.id} value={source.id}>
+                {source.name}
+              </option>
+            ))}
+          </select>
           <input
             className="search"
             value={search}
@@ -2178,14 +2405,10 @@ function TransactionsPage({ token }: { token: string }) {
           </div>
         ) : error ? (
           <ErrorState message={error} />
-        ) : filtered.length === 0 ? (
+        ) : groupedRows.length === 0 ? (
           <EmptyState
             title="No transactions found"
-            detail={
-              search
-                ? 'Try a different search.'
-                : 'Quick-add your first transaction to get started.'
-            }
+            detail="Try changing the month, category, source, or search text."
           />
         ) : (
           <div className="table-wrap">
@@ -2201,31 +2424,37 @@ function TransactionsPage({ token }: { token: string }) {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((r) => (
-                  <tr key={r.id}>
-                    <td>{new Date(r.date).toLocaleDateString('en-IN')}</td>
+                {groupedRows.map((row) => (
+                  <tr
+                    key={`${row.date}|${row.category}|${row.subCategory}|${row.paymentSourceId}|${row.type}`}
+                  >
+                    <td>{formatDateInIst(row.date)}</td>
                     <td>
-                      <strong>{r.subCategory}</strong>
-                      <small>{r.note || '—'}</small>
+                      <strong>{row.subCategory}</strong>
+                      {row.count > 1 && (
+                        <small>
+                          {row.count} matching transactions combined
+                        </small>
+                      )}
                     </td>
                     <td>
-                      <span className="tag">{r.category}</span>
+                      <span className="tag">{row.category}</span>
                     </td>
                     <td>
-                      {r.type === 'CREDIT'
+                      {row.type === 'CREDIT'
                         ? 'Credit · income'
                         : 'Debit · expense'}
                     </td>
                     <td>
-                      {r.paymentSource?.name || '—'}
-                      {r.account &&
-                        ` · ${r.account.nickname || r.account.bank}`}
+                      {row.paymentSourceName}
+                      {row.accounts.length > 0 &&
+                        ` · ${row.accounts.join(', ')}`}
                     </td>
                     <td
-                      className={`right amount ${r.type === 'CREDIT' ? 'credit' : 'debit'}`}
+                      className={`right amount ${row.type === 'CREDIT' ? 'credit' : 'debit'}`}
                     >
-                      {r.type === 'CREDIT' ? '+' : '−'}
-                      {currency(r.amount)}
+                      {row.type === 'CREDIT' ? '+' : '−'}
+                      {currency(row.amount)}
                     </td>
                   </tr>
                 ))}
@@ -2415,7 +2644,7 @@ function TransactionsPage({ token }: { token: string }) {
                             </select>
                           </td>
                           <td>
-                            {isBankBackedSource(
+                            {supportsLinkedAccount(
                               sources.find((s) => s.id === r.source),
                             ) ? (
                               <select
@@ -2429,9 +2658,17 @@ function TransactionsPage({ token }: { token: string }) {
                                     ),
                                   )
                                 }
-                                required
+                                required={isBankBackedSource(
+                                  sources.find((s) => s.id === r.source),
+                                )}
                               >
-                                <option value="">Select bank</option>
+                                <option value="">
+                                  {isBankBackedSource(
+                                    sources.find((s) => s.id === r.source),
+                                  )
+                                    ? 'Select bank'
+                                    : 'Optional linked bank'}
+                                </option>
                                 {accounts.map((account) => (
                                   <option key={account.id} value={account.id}>
                                     {account.nickname || account.bank}

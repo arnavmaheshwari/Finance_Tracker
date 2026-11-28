@@ -131,17 +131,18 @@ export class TransactionsService {
     const bankBacked = ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(
       source.type,
     );
+    const creditCard = source.type === 'CREDIT_CARD';
     if (bankBacked && !input.accountId) {
       throw new BadRequestException(
         'Select the bank account used for this payment source',
       );
     }
-    if (input.accountId && !bankBacked) {
+    if (input.accountId && !bankBacked && !creditCard) {
       throw new BadRequestException(
-        'Choose a bank account only for UPI, debit-card, or bank-transfer sources',
+        'Choose a bank account only for bank-backed or credit-card transactions',
       );
     }
-    if (bankBacked) {
+    if (bankBacked || (creditCard && input.accountId)) {
       const account = await this.prisma.savingsAccount.findFirst({
         where: { id: input.accountId, userId, deletedAt: null },
       });

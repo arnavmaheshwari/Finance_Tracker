@@ -14,17 +14,45 @@ const ProposedTransactionSchema = z.object({
 @Injectable()
 export class OllamaService {
   async status() {
+    const model = process.env.OLLAMA_MODEL || 'qwen2.5:7b';
     try {
       const base = this.baseUrl();
-      await this.generate(base, 'Reply with OK only.', 120);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3000);
+      let response: Response;
+      try {
+        response = await fetch(`${base}/api/tags`, {
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (!response.ok) {
+        throw new Error(`Ollama returned HTTP ${response.status}`);
+      }
+      const result = (await response.json()) as {
+        models?: Array<{ name?: string }>;
+      };
+      if (!Array.isArray(result.models)) {
+        throw new Error('Ollama returned an invalid model list');
+      }
+      if (!result.models.some((available) => available.name === model)) {
+        return {
+          available: false,
+          model,
+          reason: `Model ${model} is not installed`,
+        };
+      }
       return {
         available: true,
-        model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+        model,
       };
-    } catch {
+    } catch (error) {
       return {
         available: false,
-        model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+        model,
+        reason:
+          error instanceof Error ? error.message : 'Could not reach Ollama',
       };
     }
   }

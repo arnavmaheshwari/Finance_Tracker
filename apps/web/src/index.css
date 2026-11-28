@@ -434,8 +434,19 @@ button {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
+}
+.table-toolbar input:not(.search),
+.table-toolbar select {
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 0 10px;
 }
 .search {
   height: 40px;
@@ -445,6 +456,30 @@ button {
   background: var(--panel);
   color: var(--text);
   padding: 0 12px;
+  margin-left: auto;
+}
+.monthly-totals {
+  margin-bottom: 16px;
+}
+.category-total-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.category-total-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px;
+}
+.category-total-grid span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.category-total-grid strong {
+  font-size: 15px;
 }
 .table-wrap {
   overflow: auto;
@@ -832,6 +867,18 @@ td small {
 .plan-form .wide {
   grid-column: 1/-1;
 }
+.plan-category-row {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.65fr) 34px;
+  align-items: end;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.plan-category-row .icon-button {
+  margin-bottom: 4px;
+}
 .plan-summary {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -1144,6 +1191,9 @@ td small {
   .stats-grid {
     grid-template-columns: 1fr 1fr;
   }
+  .category-total-grid {
+    grid-template-columns: 1fr;
+  }
   .stat-card {
     padding: 15px;
   }
@@ -1159,8 +1209,22 @@ td small {
   .table-toolbar {
     align-items: center;
   }
+  .table-toolbar input:not(.search),
+  .table-toolbar select,
+  .table-toolbar .search {
+    width: 100%;
+  }
   .search {
-    width: 60%;
+    margin-left: 0;
+  }
+  .plan-category-row {
+    grid-template-columns: minmax(0, 1fr) 34px;
+  }
+  .plan-category-row label:first-child {
+    grid-column: 1/-1;
+  }
+  .plan-category-row label:nth-child(2) {
+    grid-column: 1;
   }
   .plan-form {
     grid-template-columns: 1fr;

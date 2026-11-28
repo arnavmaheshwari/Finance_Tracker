@@ -8,7 +8,8 @@ with support for up to four users.
 - First-run administrator setup and protected JWT login
 - Admin-managed users, password changes, deactivation, and password reset
 - Debit/credit transactions, categories, sub-categories, payment sources, bulk entry,
-  filtering, search, and CSV export; income and spending update tracked balances
+  month/category/source filters, same-day grouping, monthly category totals, search,
+  and CSV export; income and spending update tracked balances
 - Monthly dashboard, spending trends, category/source charts, and heatmap data
 - Recurring reminders, snooze, completion, an IST calendar, two-month recurrence,
   and a highlighted week before fixed-deposit maturities
@@ -16,7 +17,8 @@ with support for up to four users.
   with maturity values,
   savings accounts with minimum-balance alerts, bank transfers, and credit-card
   repayments with editable limits and available-credit tracking
-- Monthly salary estimates and user-defined planned-expense categories
+- Monthly salary estimates and user-defined planned-expense categories, with
+  per-category Pluxee allocation and separate remaining balances
 - Local Ollama insights and confirm-before-save natural-language transaction entry
 - Responsive Tailwind UI with dark/light mode
 

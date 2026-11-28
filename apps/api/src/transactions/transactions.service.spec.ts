@@ -85,6 +85,39 @@ describe('TransactionsService', () => {
     );
   });
 
+  it('keeps an optional linked bank account on credit-card transactions', async () => {
+    const repository = { create: vi.fn(async () => ({ id: 'transaction-1' })) };
+    const service = new TransactionsService(
+      repository as never,
+      {
+        paymentSource: {
+          findFirst: vi.fn(async () => ({
+            id: 'source-1',
+            type: 'CREDIT_CARD',
+          })),
+        },
+        savingsAccount: {
+          findFirst: vi.fn(async () => ({ id: 'account-1' })),
+        },
+      } as never,
+    );
+
+    await service.create('user-a', {
+      amount: 650,
+      date: '2026-11-28',
+      category: 'WANTS',
+      subCategory: 'Entertainment',
+      paymentSourceId: 'source-1',
+      accountId: 'account-1',
+      type: 'DEBIT',
+    });
+
+    expect(repository.create).toHaveBeenCalledWith(
+      'user-a',
+      expect.objectContaining({ accountId: 'account-1' }),
+    );
+  });
+
   it('rejects bulk entries above the batch limit', async () => {
     const service = new TransactionsService({} as never, {} as never);
     await expect(

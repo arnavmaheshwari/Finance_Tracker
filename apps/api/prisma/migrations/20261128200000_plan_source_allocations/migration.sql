@@ -1,0 +1,20 @@
+BEGIN TRY
+
+BEGIN TRAN;
+
+ALTER TABLE [dbo].[MonthlyPlanCategory]
+ADD [pluxeeAmount] DECIMAL(18,2) NOT NULL
+    CONSTRAINT [MonthlyPlanCategory_pluxeeAmount_df] DEFAULT 0;
+
+COMMIT TRAN;
+
+END TRY
+BEGIN CATCH
+
+IF @@TRANCOUNT > 0
+BEGIN
+    ROLLBACK TRAN;
+END;
+THROW
+
+END CATCH
