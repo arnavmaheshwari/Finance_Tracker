@@ -93,6 +93,20 @@ const indianNumber = (value: number | string) =>
   new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(
     Number(value),
   );
+const currencyAxis = (value: number | string) => `₹${indianNumber(value)}`;
+
+export const formatInsightAmounts = (text: string) => {
+  const formatAmount = (_match: string, amount: string) =>
+    currency(Number(amount.replace(/,/g, '')));
+  return text
+    .replace(/(?:US\s*)?\$\s*([\d,]+(?:\.\d+)?)/gi, formatAmount)
+    .replace(/\bUSD\s*([\d,]+(?:\.\d+)?)/gi, formatAmount)
+    .replace(
+      /([\d,]+(?:\.\d+)?)\s*(?:USD|US dollars?|dollars?)\b/gi,
+      formatAmount,
+    )
+    .replace(/₹\s*([\d,]+(?:\.\d+)?)/g, formatAmount);
+};
 
 const dateKey = (value: string | Date) => {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -451,6 +465,12 @@ export function App() {
             <strong>{NAV.find((n) => n.id === route)?.label}</strong>
           </div>
           <div className="top-actions">
+            <span
+              className="currency-badge"
+              title="All monetary values are Indian rupees (INR)"
+            >
+              INR <span>₹</span>
+            </span>
             {route === 'transactions' && <CsvExport token={token} />}
             <QuickAdd
               token={token}
@@ -863,7 +883,7 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
             </div>
             <form onSubmit={submit} className="form-grid">
               <label>
-                Amount (₹)
+                Amount (INR, ₹)
                 <input
                   type="number"
                   min="0.01"
@@ -1061,7 +1081,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
             </p>
             <form className="form-grid plan-form" onSubmit={save}>
               <label>
-                Pluxee salary
+                Pluxee salary (INR, ₹)
                 <input
                   type="number"
                   min="0"
@@ -1077,7 +1097,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Savings salary
+                Savings salary (INR, ₹)
                 <input
                   type="number"
                   min="0"
@@ -1118,7 +1138,7 @@ function MonthlyPlanPage({ token }: { token: string }) {
                     key={`${category.name}-${index}`}
                   >
                     <label>
-                      {category.name}
+                      {category.name} (INR, ₹)
                       <input
                         type="number"
                         min="0"
@@ -1515,8 +1535,8 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
               }) && (
                 <label>
                   {sourceType === 'CREDIT_CARD'
-                    ? 'Current amount owed (₹)'
-                    : 'Current balance (₹)'}
+                    ? 'Current amount owed (INR, ₹)'
+                    : 'Current balance (INR, ₹)'}
                   <input
                     type="number"
                     min="0"
@@ -1529,7 +1549,7 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
               )}
               {sourceType === 'CREDIT_CARD' && (
                 <label>
-                  Credit limit (₹)
+                  Credit limit (INR, ₹)
                   <input
                     type="number"
                     min="0"
@@ -1610,6 +1630,12 @@ function AIPage({ token }: { token: string }) {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<any>();
   const [insights, setInsights] = useState('');
+  const [insightSummary, setInsightSummary] = useState<{
+    month: string;
+    totalSpend: number;
+    categoryTotals: Record<string, number>;
+    topSubCategories: Record<string, number>;
+  } | null>(null);
   const [insightsError, setInsightsError] = useState('');
   const [insightsLoading, setInsightsLoading] = useState(false);
   useEffect(() => {
@@ -1658,6 +1684,7 @@ function AIPage({ token }: { token: string }) {
     setInsightsLoading(true);
     setInsightsError('');
     setInsights('');
+    setInsightSummary(null);
     try {
       const transactions = await api<TransactionRow[]>(
         token,
@@ -1687,25 +1714,27 @@ function AIPage({ token }: { token: string }) {
           .slice(0, 5)
           .map(([name, amount]) => [name, roundAmount(amount)]),
       );
+      const summary = {
+        month,
+        totalSpend: roundAmount(totalSpend),
+        categoryTotals: Object.fromEntries(
+          Object.entries(categoryTotals).map(([name, amount]) => [
+            name,
+            roundAmount(amount),
+          ]),
+        ),
+        topSubCategories,
+      };
+      setInsightSummary(summary);
       const result = await api<{ insights: string }>(
         token,
         '/api/ai/insights',
         {
           method: 'POST',
-          body: JSON.stringify({
-            month,
-            totalSpend: roundAmount(totalSpend),
-            categoryTotals: Object.fromEntries(
-              Object.entries(categoryTotals).map(([name, amount]) => [
-                name,
-                roundAmount(amount),
-              ]),
-            ),
-            topSubCategories,
-          }),
+          body: JSON.stringify(summary),
         },
       );
-      setInsights(result.insights);
+      setInsights(formatInsightAmounts(result.insights));
     } catch (e) {
       setInsightsError(
         e instanceof Error ? e.message : 'Could not generate insights',
@@ -1905,7 +1934,8 @@ function AIPage({ token }: { token: string }) {
             <h2>Monthly spending insights</h2>
             <p>
               Ollama analyzes this month’s debit totals and category breakdown;
-              transaction notes are not sent.
+              transaction notes are not sent. Exact totals are shown separately
+              in INR.
             </p>
             <p>
               The first analysis may take up to 3 minutes while the model loads.
@@ -1926,6 +1956,25 @@ function AIPage({ token }: { token: string }) {
           </p>
         )}
         {insightsError && <div className="error-box">{insightsError}</div>}
+        {insightSummary && (
+          <div
+            className="insight-summary"
+            aria-label="Monthly INR amount summary"
+          >
+            <div className="insight-summary-total">
+              <span>Total spend · {insightSummary.month} · INR</span>
+              <strong>{currency(insightSummary.totalSpend)}</strong>
+            </div>
+            {Object.entries(insightSummary.categoryTotals).map(
+              ([category, amount]) => (
+                <div key={category}>
+                  <span>{category}</span>
+                  <strong>{currency(amount)}</strong>
+                </div>
+              ),
+            )}
+          </div>
+        )}
         {insights && (
           <div className="insights-result" role="status">
             {insights}
@@ -2040,7 +2089,7 @@ function DashboardPage({
             <ResponsiveContainer>
               <LineChart data={data.spendTrend}>
                 <XAxis dataKey="date" hide />
-                <YAxis width={84} tickFormatter={indianNumber} />
+                <YAxis width={100} tickFormatter={currencyAxis} />
                 <Tooltip formatter={(v) => currency(v)} />
                 <Line
                   type="monotone"
@@ -2090,7 +2139,7 @@ function DashboardPage({
               <ResponsiveContainer>
                 <BarChart data={data.sourceBreakdown}>
                   <XAxis dataKey="name" />
-                  <YAxis />
+                  <YAxis width={100} tickFormatter={currencyAxis} />
                   <Tooltip formatter={(v) => currency(v)} />
                   <Bar dataKey="value" fill="#14b8a6" radius={[6, 6, 0, 0]} />
                 </BarChart>
@@ -2579,7 +2628,7 @@ function TransactionsPage({ token }: { token: string }) {
                         <th>Category</th>
                         <th>Sub-category</th>
                         <th>Type</th>
-                        <th>Amount</th>
+                        <th>Amount (INR, ₹)</th>
                         <th>Source</th>
                         <th>Bank account</th>
                         <th>Note</th>
@@ -3163,7 +3212,7 @@ function RemindersPage({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Amount (optional)
+                Amount (INR, ₹, optional)
                 <input
                   type="number"
                   min="0"
@@ -3676,7 +3725,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 </select>
               </label>
               <label>
-                Amount (₹)
+                Amount (INR, ₹)
                 <input
                   type="number"
                   min="0.01"
@@ -3753,7 +3802,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
-                    Current balance
+                    Current balance (INR, ₹)
                     <input
                       type="number"
                       value={form.currentBalance || ''}
@@ -3764,7 +3813,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
-                    Minimum balance
+                    Minimum balance (INR, ₹)
                     <input
                       type="number"
                       value={form.minimumBalance || ''}
@@ -3788,7 +3837,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
-                    Principal
+                    Principal (INR, ₹)
                     <input
                       type="number"
                       value={form.principal || ''}
@@ -3832,7 +3881,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
-                    Maturity amount
+                    Maturity amount (INR, ₹)
                     <input
                       type="number"
                       value={form.maturityAmount || ''}
@@ -3874,7 +3923,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
-                    Amount
+                    Amount (INR, ₹)
                     <input
                       type="number"
                       value={form.amount || ''}
@@ -3926,7 +3975,7 @@ function MyMoneyPage({ token }: { token: string }) {
             </p>
             <form className="form-grid" onSubmit={updateFundAmount}>
               <label>
-                Total invested amount (₹)
+                Total invested amount (INR, ₹)
                 <input
                   type="number"
                   min="0"
@@ -3968,7 +4017,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Principal (₹)
+                Principal (INR, ₹)
                 <input
                   type="number"
                   min="0"
@@ -4028,7 +4077,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Maturity amount (₹)
+                Maturity amount (INR, ₹)
                 <input
                   type="number"
                   min="0"
@@ -4090,7 +4139,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 </select>
               </label>
               <label>
-                Actual payout credited (₹)
+                Actual payout credited (INR, ₹)
                 <input
                   type="number"
                   min="0.01"

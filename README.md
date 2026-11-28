@@ -24,7 +24,8 @@ database. Optional AI features use a locally running Ollama model.
   upcoming fixed-deposit maturities.
 - **AI Assistant:** use Ollama locally for spending insights and reviewed
   natural-language transaction proposals.
-- **Interface:** responsive navigation, light/dark themes, and INR formatting.
+- **Interface:** responsive navigation, light/dark themes, and consistent INR
+  (₹) labels and formatting across amounts, charts, and spending insights.
 
 ## Technology
 

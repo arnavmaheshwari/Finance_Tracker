@@ -42,6 +42,8 @@ describe('OllamaService', () => {
     const fetch = vi.fn(async (_url: string, options: RequestInit) => {
       const body = JSON.parse(String(options.body));
       expect(body).not.toHaveProperty('format');
+      expect(body.prompt).toContain('Indian rupees (INR)');
+      expect(body.prompt).toContain('Do not use $, USD');
       return new Response(JSON.stringify({ response: 'Three insights.' }), {
         status: 200,
       });

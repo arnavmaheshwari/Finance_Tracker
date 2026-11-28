@@ -73,6 +73,8 @@ export class OllamaService {
     const prompt =
       `Analyze this aggregated personal-finance summary for ${summary.month || 'the current month'}. ` +
       'Do not infer identities, merchants, or raw notes. ' +
+      'All monetary values are in Indian rupees (INR); do not convert them. Do not use $, USD, or another currency. ' +
+      'Do not repeat numeric monetary amounts; describe patterns qualitatively because exact INR totals are displayed separately. ' +
       `Return 3 concise observations: ${JSON.stringify(summary)}`;
     try {
       return {

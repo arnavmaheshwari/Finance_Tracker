@@ -203,6 +203,23 @@ textarea:focus-visible {
   align-items: center;
   gap: 9px;
 }
+.currency-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--panel2);
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.currency-badge span {
+  color: var(--text);
+  font-size: 14px;
+}
 .avatar {
   width: 38px;
   height: 38px;
@@ -1064,6 +1081,32 @@ td small {
   line-height: 1.65;
   white-space: pre-wrap;
 }
+.insight-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+.insight-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel2);
+}
+.insight-summary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.insight-summary strong {
+  color: var(--text);
+  font-size: 16px;
+}
+.insight-summary-total {
+  border-color: var(--primary) !important;
+}
 .auth-shell {
   min-height: 100vh;
   display: grid;
@@ -1248,6 +1291,22 @@ td small {
   }
 }
 @media (max-width: 520px) {
+  .topbar {
+    padding: 0 12px;
+  }
+  .breadcrumb strong {
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .top-actions {
+    gap: 6px;
+  }
+  .currency-badge {
+    gap: 3px;
+    padding: 4px 6px;
+  }
   .stats-grid {
     grid-template-columns: 1fr 1fr;
   }
