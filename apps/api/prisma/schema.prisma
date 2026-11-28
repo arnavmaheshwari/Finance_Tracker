@@ -129,18 +129,22 @@ model MutualFund {
 }
 
 model FixedDeposit {
-  id             String    @id @default(cuid())
-  userId         String
-  bank           String
-  principal      Decimal   @db.Decimal(18, 2)
-  interestRate   Decimal   @db.Decimal(8, 4)
-  startDate      DateTime
-  maturityDate   DateTime
-  maturityAmount Decimal   @db.Decimal(18, 2)
-  closed         Boolean   @default(false)
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  deletedAt      DateTime?
+  id               String          @id @default(cuid())
+  userId           String
+  bank             String
+  principal        Decimal         @db.Decimal(18, 2)
+  interestRate     Decimal         @db.Decimal(8, 4)
+  startDate        DateTime
+  maturityDate     DateTime
+  maturityAmount   Decimal         @db.Decimal(18, 2)
+  closed           Boolean         @default(false)
+  closedAt         DateTime?
+  closureAmount    Decimal?        @db.Decimal(18, 2)
+  closureAccountId String?
+  closureAccount   SavingsAccount? @relation("FDClosureAccount", fields: [closureAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  deletedAt        DateTime?
 
   @@index([userId])
   @@index([maturityDate])
@@ -158,6 +162,7 @@ model SavingsAccount {
   deletedAt         DateTime?
   outgoingTransfers AccountTransfer[] @relation("FromAccount")
   incomingTransfers AccountTransfer[] @relation("ToAccount")
+  closedDeposits    FixedDeposit[]    @relation("FDClosureAccount")
   transactions      Transaction[]
 
   @@index([userId])

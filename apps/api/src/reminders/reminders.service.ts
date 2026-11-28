@@ -16,6 +16,7 @@ const RECURRENCES = [
   'DAILY',
   'WEEKLY',
   'MONTHLY',
+  'BI_MONTHLY',
   'QUARTERLY',
   'BI_ANNUAL',
   'ANNUALLY',
@@ -113,22 +114,25 @@ export class RemindersService {
     const next = new Date(base);
     switch (recurrence) {
       case 'DAILY':
-        next.setDate(next.getDate() + 1);
+        next.setUTCDate(next.getUTCDate() + 1);
         break;
       case 'WEEKLY':
-        next.setDate(next.getDate() + 7);
+        next.setUTCDate(next.getUTCDate() + 7);
         break;
       case 'MONTHLY':
-        next.setMonth(next.getMonth() + 1);
+        next.setUTCMonth(next.getUTCMonth() + 1);
+        break;
+      case 'BI_MONTHLY':
+        next.setUTCMonth(next.getUTCMonth() + 2);
         break;
       case 'QUARTERLY':
-        next.setMonth(next.getMonth() + 3);
+        next.setUTCMonth(next.getUTCMonth() + 3);
         break;
       case 'BI_ANNUAL':
-        next.setMonth(next.getMonth() + 6);
+        next.setUTCMonth(next.getUTCMonth() + 6);
         break;
       case 'ANNUALLY':
-        next.setFullYear(next.getFullYear() + 1);
+        next.setUTCFullYear(next.getUTCFullYear() + 1);
         break;
     }
     return next;

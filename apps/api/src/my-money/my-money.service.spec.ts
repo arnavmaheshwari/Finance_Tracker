@@ -90,4 +90,109 @@ describe('MyMoneyService', () => {
     ).rejects.toThrow('Transfer description is required');
     expect(repository.transfer).not.toHaveBeenCalled();
   });
+
+  it('updates a mutual fund invested amount', async () => {
+    const repository = {
+      updateFund: vi.fn(async (_userId, _id, data) => ({
+        id: 'fund-1',
+        ...data,
+      })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateFund('user-a', 'fund-1', { amount: 125000 }),
+    ).resolves.toEqual({ id: 'fund-1', amount: 125000 });
+  });
+
+  it('rejects a negative mutual fund invested amount', async () => {
+    const repository = { updateFund: vi.fn() };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateFund('user-a', 'fund-1', { amount: -1 }),
+    ).rejects.toThrow('Invested amount must be zero or more');
+    expect(repository.updateFund).not.toHaveBeenCalled();
+  });
+
+  it('updates a fixed deposit maturity amount', async () => {
+    const repository = {
+      findDeposit: vi.fn(async () => ({
+        bank: 'ICICI Bank',
+        startDate: new Date('2007-06-28T00:00:00.000Z'),
+        maturityDate: new Date('2029-11-29T00:00:00.000Z'),
+      })),
+      updateDeposit: vi.fn(async (_userId, _id, data) => data),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateDeposit('user-a', 'fd-1', { maturityAmount: 105281 }),
+    ).resolves.toEqual({ maturityAmount: 105281 });
+  });
+
+  it('rejects an FD maturity date on or before its start date', async () => {
+    const repository = {
+      findDeposit: vi.fn(async () => ({
+        startDate: new Date('2026-06-01T00:00:00.000Z'),
+        maturityDate: new Date('2027-06-01T00:00:00.000Z'),
+      })),
+      updateDeposit: vi.fn(),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateDeposit('user-a', 'fd-1', {
+        maturityDate: '2026-01-01',
+      }),
+    ).rejects.toThrow('Maturity date must be after the start date');
+    expect(repository.updateDeposit).not.toHaveBeenCalled();
+  });
+
+  it('does not allow editing a closed fixed deposit', async () => {
+    const repository = {
+      findDeposit: vi.fn(async () => ({
+        closed: true,
+        startDate: new Date('2026-06-01T00:00:00.000Z'),
+        maturityDate: new Date('2027-06-01T00:00:00.000Z'),
+      })),
+      updateDeposit: vi.fn(),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateDeposit('user-a', 'fd-1', { maturityAmount: 100 }),
+    ).rejects.toThrow('Fixed deposit is already closed');
+    expect(repository.updateDeposit).not.toHaveBeenCalled();
+  });
+
+  it('passes a valid FD closure payout and receiving account to the repository', async () => {
+    const repository = {
+      closeDeposit: vi.fn(async () => ({ id: 'fd-1', closed: true })),
+    };
+    const service = new MyMoneyService(repository as never);
+    const input = { accountId: 'account-1', payoutAmount: 105281 };
+
+    await expect(
+      service.closeDeposit('user-a', 'fd-1', input),
+    ).resolves.toEqual({ id: 'fd-1', closed: true });
+    expect(repository.closeDeposit).toHaveBeenCalledWith(
+      'user-a',
+      'fd-1',
+      input,
+    );
+  });
+
+  it('requires a positive actual payout when closing an FD', async () => {
+    const repository = { closeDeposit: vi.fn() };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.closeDeposit('user-a', 'fd-1', {
+        accountId: 'account-1',
+        payoutAmount: 0,
+      }),
+    ).rejects.toThrow('Payout amount must be greater than zero');
+    expect(repository.closeDeposit).not.toHaveBeenCalled();
+  });
 });

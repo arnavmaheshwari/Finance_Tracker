@@ -17,6 +17,11 @@ export class MyMoneyRepository {
     return this.prisma.fixedDeposit.findMany({
       where: { userId, deletedAt: null },
       orderBy: { maturityDate: 'asc' },
+      include: {
+        closureAccount: {
+          select: { id: true, bank: true, nickname: true },
+        },
+      },
     });
   }
 
@@ -44,9 +49,104 @@ export class MyMoneyRepository {
     });
   }
 
+  async updateFund(userId: string, id: string, data: { amount: number }) {
+    const updated = await this.prisma.mutualFund.updateMany({
+      where: { id, userId, deletedAt: null },
+      data,
+    });
+    if (updated.count === 0)
+      throw new BadRequestException('Mutual fund not found');
+    const fund = await this.prisma.mutualFund.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+    if (!fund) throw new BadRequestException('Mutual fund not found');
+    return fund;
+  }
+
   createDeposit(userId: string, data: Record<string, unknown>) {
     return this.prisma.fixedDeposit.create({
       data: { ...(data as Prisma.FixedDepositUncheckedCreateInput), userId },
+    });
+  }
+
+  findDeposit(userId: string, id: string) {
+    return this.prisma.fixedDeposit.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+  }
+
+  async updateDeposit(
+    userId: string,
+    id: string,
+    data: Record<string, unknown>,
+  ) {
+    const updated = await this.prisma.fixedDeposit.updateMany({
+      where: { id, userId, closed: false, deletedAt: null },
+      data: data as Prisma.FixedDepositUpdateManyMutationInput,
+    });
+    if (updated.count === 0)
+      throw new BadRequestException('Fixed deposit not found');
+    const deposit = await this.prisma.fixedDeposit.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+    if (!deposit) throw new BadRequestException('Fixed deposit not found');
+    return deposit;
+  }
+
+  async closeDeposit(
+    userId: string,
+    id: string,
+    input: { accountId: string; payoutAmount: number },
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const deposit = await tx.fixedDeposit.findFirst({
+        where: { id, userId, deletedAt: null },
+      });
+      if (!deposit) throw new BadRequestException('Fixed deposit not found');
+      if (deposit.closed)
+        throw new BadRequestException('Fixed deposit is already closed');
+
+      const account = await tx.savingsAccount.findFirst({
+        where: {
+          id: input.accountId,
+          userId,
+          deletedAt: null,
+        },
+      });
+      if (!account)
+        throw new BadRequestException('Receiving account not found');
+
+      await tx.savingsAccount.update({
+        where: { id: account.id },
+        data: {
+          currentBalance: {
+            increment: new Prisma.Decimal(input.payoutAmount),
+          },
+        },
+      });
+      const updated = await tx.fixedDeposit.updateMany({
+        where: { id, userId, closed: false, deletedAt: null },
+        data: {
+          closed: true,
+          closedAt: new Date(),
+          closureAmount: new Prisma.Decimal(input.payoutAmount),
+          closureAccountId: account.id,
+        },
+      });
+      if (updated.count === 0)
+        throw new BadRequestException('Fixed deposit is already closed');
+
+      const closedDeposit = await tx.fixedDeposit.findFirst({
+        where: { id, userId, deletedAt: null },
+        include: {
+          closureAccount: {
+            select: { id: true, bank: true, nickname: true },
+          },
+        },
+      });
+      if (!closedDeposit)
+        throw new BadRequestException('Fixed deposit not found');
+      return closedDeposit;
     });
   }
 

@@ -1,6 +1,15 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { MyMoneyRepository } from './my-money.repository';
 
+export interface FixedDepositUpdateInput {
+  bank?: string;
+  principal?: number;
+  interestRate?: number;
+  startDate?: string;
+  maturityDate?: string;
+  maturityAmount?: number;
+}
+
 @Injectable()
 export class MyMoneyService {
   constructor(private readonly repository: MyMoneyRepository) {}
@@ -80,6 +89,15 @@ export class MyMoneyService {
     });
   }
 
+  async updateFund(userId: string, id: string, input: { amount: number }) {
+    if (!Number.isFinite(input.amount) || input.amount < 0) {
+      throw new BadRequestException('Invested amount must be zero or more');
+    }
+    return this.repository.updateFund(userId, id, {
+      amount: input.amount,
+    });
+  }
+
   async createDeposit(userId: string, input: Record<string, unknown>) {
     return this.repository.createDeposit(userId, {
       bank: String(input.bank || '').trim(),
@@ -89,6 +107,76 @@ export class MyMoneyService {
       maturityDate: new Date(String(input.maturityDate)),
       maturityAmount: Number(input.maturityAmount),
     });
+  }
+
+  async updateDeposit(
+    userId: string,
+    id: string,
+    input: FixedDepositUpdateInput,
+  ) {
+    const existing = await this.repository.findDeposit(userId, id);
+    if (!existing) throw new BadRequestException('Fixed deposit not found');
+    if (existing.closed)
+      throw new BadRequestException('Fixed deposit is already closed');
+    const data: Record<string, unknown> = {};
+
+    if (input.bank !== undefined) {
+      const bank = input.bank.trim();
+      if (!bank) throw new BadRequestException('Bank is required');
+      data.bank = bank;
+    }
+
+    for (const [label, amount] of [
+      ['Principal', input.principal],
+      ['Interest rate', input.interestRate],
+      ['Maturity amount', input.maturityAmount],
+    ] as const) {
+      if (amount !== undefined && (!Number.isFinite(amount) || amount < 0)) {
+        throw new BadRequestException(`${label} must be zero or more`);
+      }
+    }
+
+    const startDate =
+      input.startDate === undefined
+        ? existing.startDate
+        : new Date(input.startDate);
+    const maturityDate =
+      input.maturityDate === undefined
+        ? existing.maturityDate
+        : new Date(input.maturityDate);
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      Number.isNaN(maturityDate.getTime()) ||
+      maturityDate <= startDate
+    ) {
+      throw new BadRequestException(
+        'Maturity date must be after the start date',
+      );
+    }
+
+    if (input.principal !== undefined) data.principal = input.principal;
+    if (input.interestRate !== undefined)
+      data.interestRate = input.interestRate;
+    if (input.startDate !== undefined) data.startDate = startDate;
+    if (input.maturityDate !== undefined) data.maturityDate = maturityDate;
+    if (input.maturityAmount !== undefined)
+      data.maturityAmount = input.maturityAmount;
+
+    return this.repository.updateDeposit(userId, id, data);
+  }
+
+  async closeDeposit(
+    userId: string,
+    id: string,
+    input: { accountId: string; payoutAmount: number },
+  ) {
+    if (!input.accountId?.trim()) {
+      throw new BadRequestException('Receiving account is required');
+    }
+    if (!Number.isFinite(input.payoutAmount) || input.payoutAmount <= 0) {
+      throw new BadRequestException('Payout amount must be greater than zero');
+    }
+    return this.repository.closeDeposit(userId, id, input);
   }
 
   async createAccount(userId: string, input: Record<string, unknown>) {

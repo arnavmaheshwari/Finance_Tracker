@@ -10,9 +10,12 @@ with support for up to four users.
 - Debit/credit transactions, categories, sub-categories, payment sources, bulk entry,
   filtering, search, and CSV export; income and spending update tracked balances
 - Monthly dashboard, spending trends, category/source charts, and heatmap data
-- Recurring reminders, snooze, completion, and IST cron processing
-- Mutual funds, fixed deposits, savings accounts, low-balance alerts, bank transfers,
-  and credit-card repayments with editable limits and available-credit tracking
+- Recurring reminders, snooze, completion, an IST calendar, two-month recurrence,
+  and a highlighted week before fixed-deposit maturities
+- Mutual funds with editable invested amounts, editable/closable fixed deposits
+  with maturity values,
+  savings accounts with minimum-balance alerts, bank transfers, and credit-card
+  repayments with editable limits and available-credit tracking
 - Monthly salary estimates and user-defined planned-expense categories
 - Local Ollama insights and confirm-before-save natural-language transaction entry
 - Responsive Tailwind UI with dark/light mode
@@ -119,13 +122,17 @@ not use **First-run setup** again once an admin exists. After signing in:
    those entries update that account's balance. Edit generic payment sources in
    **Settings / Users** or add more before recording transactions.
 4. Use **Reminders** for recurring bills and one-time transaction reminders.
+   The calendar also shows fixed-deposit maturity dates and highlights the
+   preceding week.
 5. In **Settings / Users**, set opening balances for Pluxee, cash, or other
    tracked wallets. Their debit transactions reduce the available balance.
    Credit-card debit transactions increase the amount owed; use **My Money /
    Transfer** to pay the card from a bank account. Transfers require a
    description and do not create a second expense.
 6. Use **My Money** for savings accounts, fixed deposits, and mutual-fund
-   details. Bank-to-bank transfers update both account balances.
+   details. Update a mutual fund's cumulative invested amount after adding
+   contributions; this does not track live NAV. Bank-to-bank transfers update
+   both account balances.
 7. Use **Monthly Plan** to enter salary estimates and add any planned-expense
    categories you need. A plan is an estimate only: record each salary as a
    **Credit** transaction when it is actually received to update balances.

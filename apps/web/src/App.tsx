@@ -87,6 +87,67 @@ const currency = (value: unknown) =>
     maximumFractionDigits: 2,
   }).format(Number(value || 0));
 
+const dateKey = (value: string | Date) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+  }).formatToParts(new Date(value));
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+const dateKeyFromParts = (year: number, month: number, day: number) =>
+  `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+const shiftDateKey = (key: string, days: number) => {
+  const date = new Date(`${key}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+};
+
+const advanceReminderDate = (key: string, recurrence: string) => {
+  const date = new Date(`${key}T00:00:00.000Z`);
+  switch (recurrence) {
+    case 'DAILY':
+      date.setUTCDate(date.getUTCDate() + 1);
+      break;
+    case 'WEEKLY':
+      date.setUTCDate(date.getUTCDate() + 7);
+      break;
+    case 'MONTHLY':
+      date.setUTCMonth(date.getUTCMonth() + 1);
+      break;
+    case 'BI_MONTHLY':
+      date.setUTCMonth(date.getUTCMonth() + 2);
+      break;
+    case 'QUARTERLY':
+      date.setUTCMonth(date.getUTCMonth() + 3);
+      break;
+    case 'BI_ANNUAL':
+      date.setUTCMonth(date.getUTCMonth() + 6);
+      break;
+    case 'ANNUALLY':
+      date.setUTCFullYear(date.getUTCFullYear() + 1);
+      break;
+    default:
+      return key;
+  }
+  return date.toISOString().slice(0, 10);
+};
+
+const formatDateInIst = (value: string | Date) => {
+  const key = dateKey(value);
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date(`${key}T00:00:00.000Z`));
+};
+
 export function App() {
   const [token, setToken] = useState(() =>
     typeof window === 'undefined' ? '' : localStorage.getItem('ft_token') || '',
@@ -2419,19 +2480,31 @@ function TransactionsPage({ token }: { token: string }) {
 
 function RemindersPage({ token }: { token: string }) {
   const [rows, setRows] = useState<any[]>([]);
+  const [deposits, setDeposits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(dateKey(new Date()));
   const [recurrence, setRecurrence] = useState('NONE');
   const [time, setTime] = useState('09:00');
   const [notes, setNotes] = useState('');
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const [year, month] = dateKey(new Date()).split('-').map(Number);
+    return new Date(year, month - 1, 1);
+  });
   const refresh = () => {
     setLoading(true);
-    api<any[]>(token, '/api/reminders')
-      .then(setRows)
+    Promise.all([
+      api<any[]>(token, '/api/reminders'),
+      api<any>(token, '/api/my-money'),
+    ])
+      .then(([reminders, money]) => {
+        setRows(reminders);
+        setDeposits(money.deposits.filter((deposit: any) => !deposit.closed));
+        setError('');
+      })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   };
@@ -2473,7 +2546,7 @@ function RemindersPage({ token }: { token: string }) {
   const snooze = async (id: string) => {
     const until = window.prompt(
       'Snooze until (YYYY-MM-DD)',
-      new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      shiftDateKey(dateKey(new Date()), 1),
     );
     if (!until) return;
     try {
@@ -2486,11 +2559,78 @@ function RemindersPage({ token }: { token: string }) {
       setError(e instanceof Error ? e.message : 'Could not snooze reminder');
     }
   };
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
+  const firstDayOffset = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstKey = dateKeyFromParts(year, month, 1);
+  const lastKey = dateKeyFromParts(year, month, daysInMonth);
+  const reminderEvents = rows.flatMap((reminder) => {
+    if (reminder.completedAt && reminder.recurrence === 'NONE') return [];
+    const cadence = reminder.recurrence || 'NONE';
+    let occurrence = dateKey(reminder.nextOccurrence || reminder.date);
+    if (cadence === 'NONE') {
+      return occurrence >= firstKey && occurrence <= lastKey
+        ? [{ id: reminder.id, date: occurrence, title: reminder.title }]
+        : [];
+    }
+
+    let iterations = 0;
+    while (occurrence < firstKey && iterations < 2000) {
+      const next = advanceReminderDate(occurrence, cadence);
+      if (next <= occurrence) break;
+      occurrence = next;
+      iterations++;
+    }
+    const events: Array<{ id: string; date: string; title: string }> = [];
+    while (occurrence <= lastKey && iterations < 2000) {
+      events.push({
+        id: `${reminder.id}-${occurrence}`,
+        date: occurrence,
+        title: reminder.title,
+      });
+      const next = advanceReminderDate(occurrence, cadence);
+      if (next <= occurrence) break;
+      occurrence = next;
+      iterations++;
+    }
+    return events;
+  });
+  const cellCount = Math.ceil((firstDayOffset + daysInMonth) / 7) * 7;
+  const calendarCells = Array.from({ length: cellCount }, (_, index) => {
+    const day = index - firstDayOffset + 1;
+    const cellDate = new Date(year, month, day);
+    return {
+      day: cellDate.getDate(),
+      inMonth: day > 0 && day <= daysInMonth,
+      date: dateKeyFromParts(
+        cellDate.getFullYear(),
+        cellDate.getMonth(),
+        cellDate.getDate(),
+      ),
+    };
+  });
+  const monthTitle = calendarMonth.toLocaleDateString('en-IN', {
+    month: 'long',
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+  });
+  const recurrenceLabel = (value: string) =>
+    ({
+      NONE: 'One time',
+      DAILY: 'Daily',
+      WEEKLY: 'Weekly',
+      MONTHLY: 'Monthly',
+      BI_MONTHLY: 'Every 2 months',
+      QUARTERLY: 'Every 3 months',
+      BI_ANNUAL: 'Every 6 months',
+      ANNUALLY: 'Yearly',
+    })[value] || value;
   return (
     <>
       <PageHeader
         title="Reminders"
-        subtitle="Never miss an important payment"
+        subtitle="Payments and fixed-deposit dates · India time"
         action={
           <button className="primary-button" onClick={() => setOpen(true)}>
             ＋ <span>New reminder</span>
@@ -2503,57 +2643,201 @@ function RemindersPage({ token }: { token: string }) {
           <span className="spinner small" />
           Loading reminders…
         </div>
-      ) : rows.length === 0 ? (
-        <section className="panel">
-          <EmptyState
-            title="No reminders"
-            detail="Create a reminder for an upcoming bill or payment."
-          />
-        </section>
       ) : (
-        <div className="reminder-grid">
-          {rows.map((r) => (
-            <article className="reminder-card" key={r.id}>
-              <div
-                className={`reminder-date ${new Date(r.nextOccurrence || r.date) < new Date() ? 'overdue' : ''}`}
-              >
-                <strong>
-                  {new Date(r.nextOccurrence || r.date).getDate()}
-                </strong>
-                <span>
-                  {new Date(r.nextOccurrence || r.date).toLocaleDateString(
-                    'en-IN',
-                    { month: 'short' },
-                  )}
-                </span>
+        <>
+          <section className="panel reminder-calendar">
+            <div className="calendar-toolbar">
+              <div>
+                <h2>Calendar</h2>
+                <p>Reminders and FD maturity windows</p>
               </div>
-              <div className="reminder-main">
-                <h3>{r.title}</h3>
-                <p>
-                  {r.notes || r.recurrence || 'One-time reminder'}
-                  {r.amount ? ` · ${currency(r.amount)}` : ''}
-                  {r.snoozedUntil ? ` · Snoozed` : ''}
-                </p>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div className="calendar-controls">
                 <button
                   className="secondary-button"
                   type="button"
-                  onClick={() => snooze(r.id)}
+                  aria-label="Previous month"
+                  onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}
                 >
-                  Snooze
+                  ‹
+                </button>
+                <strong>{monthTitle}</strong>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => {
+                    const [currentYear, currentMonth] = dateKey(new Date())
+                      .split('-')
+                      .map(Number);
+                    setCalendarMonth(
+                      new Date(currentYear, currentMonth - 1, 1),
+                    );
+                  }}
+                >
+                  This month
                 </button>
                 <button
                   className="secondary-button"
                   type="button"
-                  onClick={() => done(r.id)}
+                  aria-label="Next month"
+                  onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}
                 >
-                  Done
+                  ›
                 </button>
               </div>
-            </article>
-          ))}
-        </div>
+            </div>
+            <div className="calendar-legend">
+              <span>
+                <i className="legend-dot reminder-dot" /> Reminder
+              </span>
+              <span>
+                <i className="legend-dot maturity-dot" /> FD maturity
+              </span>
+              <span>
+                <i className="legend-dot maturity-window-dot" /> Week before FD
+                maturity
+              </span>
+            </div>
+            <div className="calendar-grid">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(
+                (weekday) => (
+                  <div className="calendar-weekday" key={weekday}>
+                    {weekday}
+                  </div>
+                ),
+              )}
+              {calendarCells.map((cell) => {
+                const dayReminders = reminderEvents.filter(
+                  (event) => event.date === cell.date,
+                );
+                const maturities = deposits.filter(
+                  (deposit) => dateKey(deposit.maturityDate) === cell.date,
+                );
+                const maturityWindows = deposits.filter((deposit) => {
+                  const maturity = dateKey(deposit.maturityDate);
+                  return (
+                    cell.date >= shiftDateKey(maturity, -7) &&
+                    cell.date < maturity
+                  );
+                });
+                const windowStarts = maturityWindows.filter(
+                  (deposit) =>
+                    shiftDateKey(dateKey(deposit.maturityDate), -7) ===
+                    cell.date,
+                );
+                const events = [
+                  ...dayReminders.map((event) => ({
+                    id: event.id,
+                    title: event.title,
+                    type: 'reminder',
+                  })),
+                  ...windowStarts.map((deposit) => ({
+                    id: `fd-window-${deposit.id}`,
+                    title: `FD maturity week · ${deposit.bank}`,
+                    type: 'maturity-window',
+                  })),
+                  ...maturities.map((deposit) => ({
+                    id: `fd-${deposit.id}`,
+                    title: `FD matures · ${deposit.bank}`,
+                    type: 'maturity',
+                  })),
+                ];
+                const todayKey = dateKey(new Date());
+                return (
+                  <div
+                    className={[
+                      'calendar-day',
+                      !cell.inMonth ? 'outside-month' : '',
+                      cell.date === todayKey ? 'today' : '',
+                      maturityWindows.length ? 'fd-window-day' : '',
+                      maturities.length ? 'fd-maturity-day' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                    key={cell.date}
+                    title={
+                      maturityWindows.length
+                        ? 'Week before fixed-deposit maturity'
+                        : undefined
+                    }
+                  >
+                    <span className="calendar-day-number">{cell.day}</span>
+                    <div className="calendar-day-events">
+                      {events.slice(0, 2).map((event) => (
+                        <span
+                          className={`calendar-event ${event.type}`}
+                          key={event.id}
+                          title={event.title}
+                        >
+                          {event.title}
+                        </span>
+                      ))}
+                      {events.length > 2 && (
+                        <span className="calendar-more">
+                          +{events.length - 2} more
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+          {rows.length === 0 ? (
+            <section className="panel">
+              <EmptyState
+                title="No reminders"
+                detail="Create a reminder for an upcoming payment."
+              />
+            </section>
+          ) : (
+            <div className="reminder-grid">
+              {rows.map((r) => {
+                const dueDate = dateKey(r.nextOccurrence || r.date);
+                const dateParts = dueDate.split('-').map(Number);
+                return (
+                  <article className="reminder-card" key={r.id}>
+                    <div
+                      className={`reminder-date ${dueDate < dateKey(new Date()) ? 'overdue' : ''}`}
+                    >
+                      <strong>{dateParts[2]}</strong>
+                      <span>
+                        {new Intl.DateTimeFormat('en-IN', {
+                          month: 'short',
+                          timeZone: 'UTC',
+                        }).format(new Date(`${dueDate}T00:00:00.000Z`))}
+                      </span>
+                    </div>
+                    <div className="reminder-main">
+                      <h3>{r.title}</h3>
+                      <p>
+                        {r.notes ? `${r.notes} · ` : ''}
+                        {recurrenceLabel(r.recurrence || 'NONE')}
+                        {r.amount ? ` · ${currency(r.amount)}` : ''}
+                        {r.snoozedUntil ? ' · Snoozed' : ''}
+                      </p>
+                    </div>
+                    <div className="reminder-actions">
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => snooze(r.id)}
+                      >
+                        Snooze
+                      </button>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => done(r.id)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
       {open && (
         <div className="modal-backdrop">
@@ -2596,7 +2880,7 @@ function RemindersPage({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Time
+                Time (IST)
                 <input
                   type="time"
                   value={time}
@@ -2609,13 +2893,14 @@ function RemindersPage({ token }: { token: string }) {
                   value={recurrence}
                   onChange={(e) => setRecurrence(e.target.value)}
                 >
-                  <option>NONE</option>
-                  <option>DAILY</option>
-                  <option>WEEKLY</option>
-                  <option>MONTHLY</option>
-                  <option>QUARTERLY</option>
-                  <option>BI_ANNUAL</option>
-                  <option>ANNUALLY</option>
+                  <option value="NONE">One time</option>
+                  <option value="DAILY">Daily</option>
+                  <option value="WEEKLY">Weekly</option>
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="BI_MONTHLY">Every 2 months</option>
+                  <option value="QUARTERLY">Every 3 months</option>
+                  <option value="BI_ANNUAL">Every 6 months</option>
+                  <option value="ANNUALLY">Yearly</option>
                 </select>
               </label>
               <label>
@@ -2643,6 +2928,15 @@ function MyMoneyPage({ token }: { token: string }) {
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState('account');
   const [form, setForm] = useState<Record<string, string>>({});
+  const [editingFund, setEditingFund] = useState<any>();
+  const [fundAmount, setFundAmount] = useState('');
+  const [editingDeposit, setEditingDeposit] = useState<any>();
+  const [depositForm, setDepositForm] = useState<Record<string, string>>({});
+  const [closingDeposit, setClosingDeposit] = useState<any>();
+  const [closureForm, setClosureForm] = useState({
+    accountId: '',
+    payoutAmount: '',
+  });
   const [transferOpen, setTransferOpen] = useState(false);
   const [transfer, setTransfer] = useState<Record<string, string>>({});
   const refresh = () =>
@@ -2702,6 +2996,63 @@ function MyMoneyPage({ token }: { token: string }) {
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not transfer money');
+    }
+  };
+  const updateFundAmount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api(token, `/api/my-money/funds/${editingFund.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ amount: Number(fundAmount) }),
+      });
+      setEditingFund(undefined);
+      setFundAmount('');
+      setError('');
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update fund amount');
+    }
+  };
+  const updateDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api(token, `/api/my-money/deposits/${editingDeposit.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...depositForm,
+          principal: Number(depositForm.principal),
+          interestRate: Number(depositForm.interestRate),
+          maturityAmount: Number(depositForm.maturityAmount),
+        }),
+      });
+      setEditingDeposit(undefined);
+      setDepositForm({});
+      setError('');
+      refresh();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not update fixed deposit',
+      );
+    }
+  };
+  const closeDeposit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await api(token, `/api/my-money/deposits/${closingDeposit.id}/close`, {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: closureForm.accountId,
+          payoutAmount: Number(closureForm.payoutAmount),
+        }),
+      });
+      setClosingDeposit(undefined);
+      setClosureForm({ accountId: '', payoutAmount: '' });
+      setError('');
+      refresh();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not close fixed deposit',
+      );
     }
   };
   return (
@@ -2772,15 +3123,30 @@ function MyMoneyPage({ token }: { token: string }) {
             <section className="panel">
               <h2>Savings accounts</h2>
               {data.accounts.length ? (
-                data.accounts.map((a: any) => (
-                  <div className="asset-row" key={a.id}>
-                    <div>
-                      <strong>{a.nickname || a.bank}</strong>
-                      <p>{a.bank}</p>
+                data.accounts.map((a: any) => {
+                  const balance = Number(a.currentBalance);
+                  const minimum = Number(a.minimumBalance);
+                  const belowMinimum = balance < minimum;
+                  return (
+                    <div
+                      className={`asset-row ${belowMinimum ? 'below-minimum' : ''}`}
+                      key={a.id}
+                    >
+                      <div>
+                        <strong>{a.nickname || a.bank}</strong>
+                        <p>
+                          {a.bank} · Minimum balance {currency(minimum)}
+                        </p>
+                        {belowMinimum && (
+                          <small className="asset-warning">
+                            Below minimum by {currency(minimum - balance)}
+                          </small>
+                        )}
+                      </div>
+                      <b>{currency(balance)}</b>
                     </div>
-                    <b>{currency(a.currentBalance)}</b>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <EmptyState
                   title="No accounts"
@@ -2807,7 +3173,9 @@ function MyMoneyPage({ token }: { token: string }) {
                             ? limit === null
                               ? `Owed ${currency(owed)} · Set a credit limit in Settings / Users`
                               : `Owed ${currency(owed)} · Limit ${currency(limit)} · Available ${currency(limit - owed)}`
-                            : 'Available balance'}
+                            : source.type === 'CASH'
+                              ? 'Cash · Available balance'
+                              : 'Available balance'}
                         </p>
                         {overLimit && (
                           <p className="error-box">
@@ -2828,19 +3196,59 @@ function MyMoneyPage({ token }: { token: string }) {
             </section>
             <section className="panel">
               <h2>Fixed deposits</h2>
-              {data.deposits.length ? (
-                data.deposits.map((d: any) => (
-                  <div className="asset-row" key={d.id}>
-                    <div>
-                      <strong>{d.bank}</strong>
-                      <p>
-                        Matures{' '}
-                        {new Date(d.maturityDate).toLocaleDateString('en-IN')}
-                      </p>
+              {data.deposits.some((d: any) => !d.closed) ? (
+                data.deposits
+                  .filter((d: any) => !d.closed)
+                  .map((d: any) => (
+                    <div className="asset-row" key={d.id}>
+                      <div>
+                        <strong>{d.bank}</strong>
+                        <p>
+                          Matures {formatDateInIst(d.maturityDate)} ·{' '}
+                          {Number(d.interestRate).toLocaleString('en-IN')}% p.a.
+                        </p>
+                        <p>Maturity value: {currency(d.maturityAmount)}</p>
+                      </div>
+                      <div className="asset-row-actions">
+                        <b>{currency(d.principal)}</b>
+                        <div className="inline-actions">
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                              setEditingDeposit(d);
+                              setDepositForm({
+                                bank: d.bank,
+                                principal: String(d.principal),
+                                interestRate: String(d.interestRate),
+                                startDate: dateKey(d.startDate),
+                                maturityDate: dateKey(d.maturityDate),
+                                maturityAmount: String(d.maturityAmount),
+                              });
+                              setError('');
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            disabled={!data.accounts.length}
+                            onClick={() => {
+                              setClosingDeposit(d);
+                              setClosureForm({
+                                accountId: '',
+                                payoutAmount: '',
+                              });
+                              setError('');
+                            }}
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <b>{currency(d.principal)}</b>
-                  </div>
-                ))
+                  ))
               ) : (
                 <EmptyState
                   title="No deposits"
@@ -2848,6 +3256,28 @@ function MyMoneyPage({ token }: { token: string }) {
                 />
               )}
             </section>
+            {data.deposits.some((d: any) => d.closed) && (
+              <section className="panel">
+                <h2>Closed fixed deposits</h2>
+                {data.deposits
+                  .filter((d: any) => d.closed)
+                  .map((d: any) => (
+                    <div className="asset-row" key={d.id}>
+                      <div>
+                        <strong>{d.bank} · Closed</strong>
+                        <p>
+                          Closed {d.closedAt ? formatDateInIst(d.closedAt) : ''}
+                          {d.closureAccount
+                            ? ` · Credited to ${d.closureAccount.nickname || d.closureAccount.bank}`
+                            : ''}
+                        </p>
+                        <p>Payout: {currency(d.closureAmount)}</p>
+                      </div>
+                      <b>{currency(d.principal)}</b>
+                    </div>
+                  ))}
+              </section>
+            )}
             <section className="panel">
               <h2>Mutual funds</h2>
               {data.funds.length ? (
@@ -2855,9 +3285,25 @@ function MyMoneyPage({ token }: { token: string }) {
                   <div className="asset-row" key={f.id}>
                     <div>
                       <strong>{f.name}</strong>
-                      <p>{f.amc || 'Mutual fund'}</p>
+                      <p>
+                        {f.amc || 'Mutual fund'}
+                        {f.folio ? ` · Folio ${f.folio}` : ''}
+                      </p>
                     </div>
-                    <b>{currency(f.amount)}</b>
+                    <div className="asset-row-actions">
+                      <b>{currency(f.amount)}</b>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => {
+                          setEditingFund(f);
+                          setFundAmount(String(f.amount));
+                          setError('');
+                        }}
+                      >
+                        Update amount
+                      </button>
+                    </div>
                   </div>
                 ))
               ) : (
@@ -3111,6 +3557,15 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                   <label>
+                    Folio number
+                    <input
+                      value={form.folio || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, folio: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
                     AMC
                     <input
                       value={form.amc || ''}
@@ -3145,6 +3600,218 @@ function MyMoneyPage({ token }: { token: string }) {
               )}
               <button className="primary-button wide" type="submit">
                 Save asset
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+      {editingFund && (
+        <div className="modal-backdrop">
+          <section className="modal">
+            <div className="modal-header">
+              <h2>Update invested amount</h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setEditingFund(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            <p>
+              {editingFund.name} · Folio {editingFund.folio || 'not set'}
+            </p>
+            <p>
+              Enter the new cumulative amount invested after your latest
+              contribution. This is not a live NAV or market valuation.
+            </p>
+            <form className="form-grid" onSubmit={updateFundAmount}>
+              <label>
+                Total invested amount (₹)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={fundAmount}
+                  onChange={(e) => setFundAmount(e.target.value)}
+                  required
+                />
+              </label>
+              <button className="primary-button wide" type="submit">
+                Save amount
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+      {editingDeposit && (
+        <div className="modal-backdrop">
+          <section className="modal">
+            <div className="modal-header">
+              <h2>Edit fixed deposit</h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setEditingDeposit(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="form-grid" onSubmit={updateDeposit}>
+              <label>
+                Bank
+                <input
+                  value={depositForm.bank || ''}
+                  onChange={(e) =>
+                    setDepositForm({ ...depositForm, bank: e.target.value })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Principal (₹)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={depositForm.principal || ''}
+                  onChange={(e) =>
+                    setDepositForm({
+                      ...depositForm,
+                      principal: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Interest rate (% p.a.)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.0001"
+                  value={depositForm.interestRate || ''}
+                  onChange={(e) =>
+                    setDepositForm({
+                      ...depositForm,
+                      interestRate: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Start date
+                <input
+                  type="date"
+                  value={depositForm.startDate || ''}
+                  onChange={(e) =>
+                    setDepositForm({
+                      ...depositForm,
+                      startDate: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Maturity date
+                <input
+                  type="date"
+                  value={depositForm.maturityDate || ''}
+                  onChange={(e) =>
+                    setDepositForm({
+                      ...depositForm,
+                      maturityDate: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Maturity amount (₹)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={depositForm.maturityAmount || ''}
+                  onChange={(e) =>
+                    setDepositForm({
+                      ...depositForm,
+                      maturityAmount: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <button className="primary-button wide" type="submit">
+                Save fixed deposit
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+      {closingDeposit && (
+        <div className="modal-backdrop">
+          <section className="modal">
+            <div className="modal-header">
+              <h2>Close fixed deposit</h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setClosingDeposit(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            <p>
+              Enter the actual payout and receiving account. The payout will be
+              added to that account, and this FD will be removed from active
+              assets.
+            </p>
+            <form className="form-grid" onSubmit={closeDeposit}>
+              <label>
+                Receiving savings account
+                <select
+                  value={closureForm.accountId}
+                  onChange={(e) =>
+                    setClosureForm({
+                      ...closureForm,
+                      accountId: e.target.value,
+                    })
+                  }
+                  required
+                >
+                  <option value="">Select account</option>
+                  {data.accounts.map((account: BankAccount) => (
+                    <option key={account.id} value={account.id}>
+                      {account.nickname || account.bank}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Actual payout credited (₹)
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={closureForm.payoutAmount}
+                  onChange={(e) =>
+                    setClosureForm({
+                      ...closureForm,
+                      payoutAmount: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <button
+                className="primary-button wide"
+                type="submit"
+                disabled={!closureForm.accountId || !closureForm.payoutAmount}
+              >
+                Close FD and credit account
               </button>
             </form>
           </section>

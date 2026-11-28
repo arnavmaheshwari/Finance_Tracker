@@ -1,6 +1,15 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { MyMoneyService } from './my-money.service';
+import { FixedDepositUpdateInput, MyMoneyService } from './my-money.service';
 
 @Controller('api/my-money')
 @UseGuards(JwtAuthGuard)
@@ -20,12 +29,39 @@ export class MyMoneyController {
     return this.service.createFund(req.user.sub, body);
   }
 
+  @Patch('funds/:id')
+  updateFund(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: { amount: number },
+  ) {
+    return this.service.updateFund(req.user.sub, id, body);
+  }
+
   @Post('deposits')
   createDeposit(
     @Req() req: { user: { sub: string } },
     @Body() body: Record<string, unknown>,
   ) {
     return this.service.createDeposit(req.user.sub, body);
+  }
+
+  @Patch('deposits/:id')
+  updateDeposit(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: FixedDepositUpdateInput,
+  ) {
+    return this.service.updateDeposit(req.user.sub, id, body);
+  }
+
+  @Post('deposits/:id/close')
+  closeDeposit(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: { accountId: string; payoutAmount: number },
+  ) {
+    return this.service.closeDeposit(req.user.sub, id, body);
   }
 
   @Post('accounts')

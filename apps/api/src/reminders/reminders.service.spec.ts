@@ -19,4 +19,13 @@ describe('RemindersService', () => {
     );
     expect(next.getFullYear()).toBe(2027);
   });
+
+  it('advances every-two-month reminders by two calendar months', () => {
+    const service = new RemindersService({} as never);
+    const next = service.nextOccurrence(
+      new Date('2026-12-04T00:00:00.000Z'),
+      'BI_MONTHLY',
+    );
+    expect(next.toISOString()).toBe('2027-02-04T00:00:00.000Z');
+  });
 });
