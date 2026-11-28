@@ -112,7 +112,10 @@ Back up an existing database before applying schema updates. Never use
 For regular desktop use, double-click `start-finance-tracker.bat`. It starts the
 API and web app and opens the browser. Keep its window open while using the app;
 close it or press **Ctrl+C** to stop the local servers. After restarting
-Windows, run the same `.bat` file again. VS Code is not required.
+Windows, run the same `.bat` file again. Before starting the apps, the launcher
+waits up to two minutes for SQL Server from `DATABASE_URL` to accept a
+connection, which allows the database service time to finish starting. VS Code
+is not required.
 
 To start manually instead:
 
