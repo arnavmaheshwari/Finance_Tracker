@@ -12,7 +12,7 @@ with support for up to four users.
 - Monthly dashboard, spending trends, category/source charts, and heatmap data
 - Recurring reminders, snooze, completion, and IST cron processing
 - Mutual funds, fixed deposits, savings accounts, low-balance alerts, bank transfers,
-  and credit-card repayments
+  and credit-card repayments with editable limits and available-credit tracking
 - Monthly salary estimates and user-defined planned-expense categories
 - Local Ollama insights and confirm-before-save natural-language transaction entry
 - Responsive Tailwind UI with dark/light mode
@@ -131,6 +131,31 @@ not use **First-run setup** again once an admin exists. After signing in:
    **Credit** transaction when it is actually received to update balances.
 8. **AI Assistant** is optional and requires Ollama running locally at
    `127.0.0.1:11434`.
+
+## Password recovery
+
+The local app does not send password-reset emails. An administrator can reset
+another user's password from **Settings / Users** by setting a temporary
+password; that user must then change it after signing in. If the sole
+administrator forgets their password, double-click `recover-admin-password.bat`
+on the computer that runs Finance Tracker, or run:
+
+```powershell
+corepack pnpm --dir apps/api auth:recover-admin
+```
+
+The local recovery command requires the repository's `.env` and database access.
+It prompts for the administrator email and a temporary password without
+displaying the password as you type. It revokes refresh sessions and requires
+the administrator to change the temporary password after signing in. Passwords
+must be at least 12 characters and include lowercase, uppercase, and a number.
+
+## Credit-card limits
+
+Set a card's limit when adding a **CREDIT_CARD** payment source, or edit it
+later in **Settings / Users** if the issuer increases it. **My Money** shows the
+limit and available credit. A purchase that exceeds the limit prompts a warning
+but can still be saved; the app does not block the transaction.
 
 The development seed contains six generic payment sources. It creates no
 transactions or reminders, and no investments or transfers. Keep the

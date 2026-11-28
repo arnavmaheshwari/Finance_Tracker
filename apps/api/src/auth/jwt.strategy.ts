@@ -7,6 +7,7 @@ export interface JwtPayload {
   email: string;
   role: 'ADMIN' | 'USER';
   type: 'access';
+  mustChangePassword?: boolean;
 }
 
 @Injectable()

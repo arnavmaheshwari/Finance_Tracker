@@ -31,6 +31,7 @@ export class PaymentSourcesController {
       type: string;
       metadata?: string;
       currentBalance?: number;
+      creditLimit?: number;
     },
   ) {
     return this.service.create(req.user.sub, body);
@@ -46,6 +47,7 @@ export class PaymentSourcesController {
       type?: string;
       metadata?: string;
       currentBalance?: number;
+      creditLimit?: number;
     },
   ) {
     return this.service.update(req.user.sub, id, body);

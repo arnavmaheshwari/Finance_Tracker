@@ -48,6 +48,7 @@ model PaymentSource {
   type           String
   metadata       String?
   currentBalance Decimal?          @db.Decimal(18, 2)
+  creditLimit    Decimal?          @db.Decimal(18, 2)
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   deletedAt      DateTime?

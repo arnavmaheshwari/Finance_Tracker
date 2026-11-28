@@ -25,6 +25,7 @@ export class PaymentSourceRepository {
       type: string;
       metadata?: string;
       currentBalance: number | null;
+      creditLimit: number | null;
     },
   ) {
     return this.prisma.paymentSource.create({
@@ -40,6 +41,7 @@ export class PaymentSourceRepository {
       type?: string;
       metadata?: string;
       currentBalance?: number | null;
+      creditLimit?: number | null;
     },
   ) {
     return this.prisma.paymentSource.updateMany({

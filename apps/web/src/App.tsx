@@ -21,12 +21,18 @@ type Route =
   | 'plan'
   | 'settings'
   | 'ai';
-type AuthUser = { id: string; email: string; role: 'ADMIN' | 'USER' };
+type AuthUser = {
+  id: string;
+  email: string;
+  role: 'ADMIN' | 'USER';
+  mustChangePassword: boolean;
+};
 type Source = {
   id: string;
   name: string;
   type: string;
   currentBalance?: number | string | null;
+  creditLimit?: number | string | null;
 };
 type BankAccount = {
   id: string;
@@ -44,8 +50,24 @@ const sourceLabel = (source: Source) => {
   if (isBankBackedSource(source) || source.currentBalance == null) {
     return source.name;
   }
+  if (source.type === 'CREDIT_CARD' && source.creditLimit != null) {
+    const available =
+      Number(source.creditLimit) - Number(source.currentBalance);
+    return `${source.name} · available ${currency(available)} of ${currency(source.creditLimit)}`;
+  }
   const balanceType = source.type === 'CREDIT_CARD' ? 'owed' : 'available';
   return `${source.name} · ${balanceType} ${currency(source.currentBalance)}`;
+};
+
+const creditLimitWarning = (source: Source, projectedOwed: number) => {
+  if (
+    source.type !== 'CREDIT_CARD' ||
+    source.creditLimit == null ||
+    projectedOwed <= Number(source.creditLimit)
+  ) {
+    return '';
+  }
+  return `${source.name} would exceed its ${currency(source.creditLimit)} limit by ${currency(projectedOwed - Number(source.creditLimit))}. Continue anyway?`;
 };
 
 const NAV: Array<{ id: Route; label: string; icon: string }> = [
@@ -82,13 +104,20 @@ export function App() {
       const payload = JSON.parse(
         atob(stored.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')),
       );
-      return { id: payload.sub, email: payload.email, role: payload.role };
+      return {
+        id: payload.sub,
+        email: payload.email,
+        role: payload.role,
+        mustChangePassword: payload.mustChangePassword === true,
+      };
     } catch {
       return undefined;
     }
   });
   const [needsSetup, setNeedsSetup] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+  const [sessionLoading, setSessionLoading] = useState(Boolean(token));
+  const [authMessage, setAuthMessage] = useState('');
   const [dark, setDark] = useState(() =>
     typeof window === 'undefined'
       ? false
@@ -104,10 +133,30 @@ export function App() {
   const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      setSessionLoading(false);
+      return;
+    }
+    let active = true;
+    setSessionLoading(true);
     api<AuthUser>(token, '/api/auth/session')
-      .then(setUser)
-      .catch(() => undefined);
+      .then((session) => {
+        if (active) setUser(session);
+      })
+      .catch(() => {
+        if (!active) return;
+        localStorage.removeItem('ft_token');
+        localStorage.removeItem('ft_refresh');
+        setToken('');
+        setRefreshToken('');
+        setUser(undefined);
+      })
+      .finally(() => {
+        if (active) setSessionLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [token]);
 
   useEffect(() => {
@@ -156,7 +205,11 @@ export function App() {
       localStorage.setItem('ft_refresh', data.refreshToken || '');
       setToken(data.accessToken);
       setRefreshToken(data.refreshToken || '');
-      setUser(data.user);
+      setUser({
+        ...data.user,
+        mustChangePassword: data.mustChangePassword === true,
+      });
+      setAuthMessage('');
     }
   };
 
@@ -175,10 +228,20 @@ export function App() {
     setToken('');
     setRefreshToken('');
     setUser(undefined);
+    setAuthMessage('');
     navigate('dashboard');
   };
 
-  if (authLoading) return <LoadingScreen />;
+  const finishPasswordChange = () => {
+    localStorage.removeItem('ft_token');
+    localStorage.removeItem('ft_refresh');
+    setToken('');
+    setRefreshToken('');
+    setUser(undefined);
+    setAuthMessage('Password updated. Sign in with your new password.');
+  };
+
+  if (authLoading || sessionLoading) return <LoadingScreen />;
   if (!token)
     return (
       <AuthScreen
@@ -186,8 +249,18 @@ export function App() {
         onSession={saveSession}
         dark={dark}
         setDark={setDark}
+        message={authMessage}
       />
     );
+  if (user?.mustChangePassword) {
+    return (
+      <TemporaryPasswordChange
+        token={token}
+        email={user.email}
+        onComplete={finishPasswordChange}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -221,10 +294,6 @@ export function App() {
             ↪ <span>Log out</span>
           </button>
         </div>
-        <p>
-          Card repayments reduce both the bank balance and the amount owed; they
-          are not recorded as a second expense.
-        </p>
       </aside>
       {mobileNav && (
         <button
@@ -292,11 +361,13 @@ function AuthScreen({
   onSession,
   dark,
   setDark,
+  message,
 }: {
   needsSetup: boolean;
   onSession: (data: any) => void;
   dark: boolean;
   setDark: (v: any) => void;
+  message: string;
 }) {
   const [mode, setMode] = useState<'login' | 'setup'>(
     needsSetup ? 'setup' : 'login',
@@ -357,6 +428,7 @@ function AuthScreen({
             ? 'Set up the first administrator account.'
             : 'Sign in to manage your finances.'}
         </p>
+        {message && <div className="success-box">{message}</div>}
         <form onSubmit={submit}>
           {mode === 'setup' && (
             <label>
@@ -399,6 +471,12 @@ function AuthScreen({
                 : 'Sign in'}
           </button>
         </form>
+        {mode === 'login' && (
+          <p>
+            Forgot the administrator password? Run{' '}
+            <code>recover-admin-password.bat</code> on this computer.
+          </p>
+        )}
         {needsSetup && (
           <button
             type="button"
@@ -408,6 +486,102 @@ function AuthScreen({
             {mode === 'setup' ? 'Back to sign in' : 'First-run setup'}
           </button>
         )}
+      </section>
+    </div>
+  );
+}
+
+function TemporaryPasswordChange({
+  token,
+  email,
+  onComplete,
+}: {
+  token: string;
+  email: string;
+  onComplete: () => void;
+}) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (newPassword !== confirmation) {
+      setError('The new passwords do not match.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await api(token, '/api/auth/password', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+        }),
+      });
+      onComplete();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change password');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="auth-brand">
+        <span className="brand-mark large">FT</span>
+        <span>Finance Tracker</span>
+      </div>
+      <section className="auth-card">
+        <div className="auth-icon">⌑</div>
+        <h1>Set a new password</h1>
+        <p>{email} must replace the temporary password before continuing.</p>
+        <form onSubmit={submit}>
+          <label>
+            Temporary password
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            New password
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Confirm new password
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={12}
+              value={confirmation}
+              onChange={(e) => setConfirmation(e.target.value)}
+              required
+            />
+          </label>
+          <p>
+            Use at least 12 characters with lowercase, uppercase, and a number.
+          </p>
+          {error && <div className="error-box">{error}</div>}
+          <button className="primary-button wide" type="submit" disabled={busy}>
+            {busy ? 'Please wait…' : 'Update password'}
+          </button>
+        </form>
       </section>
     </div>
   );
@@ -496,6 +670,14 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
     e.preventDefault();
     setError('');
     try {
+      const selectedSource = sources.find((item) => item.id === source);
+      if (selectedSource?.type === 'CREDIT_CARD' && type === 'DEBIT') {
+        const warning = creditLimitWarning(
+          selectedSource,
+          Number(selectedSource.currentBalance || 0) + Number(amount),
+        );
+        if (warning && !window.confirm(warning)) return;
+      }
       await api(token, '/api/transactions', {
         method: 'POST',
         body: JSON.stringify({
@@ -874,6 +1056,7 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
   const [sourceName, setSourceName] = useState('');
   const [sourceType, setSourceType] = useState('BANK_TRANSFER');
   const [sourceBalance, setSourceBalance] = useState('0');
+  const [sourceCreditLimit, setSourceCreditLimit] = useState('');
   const [userOpen, setUserOpen] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
@@ -909,6 +1092,7 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
     setSourceName(source?.name || '');
     setSourceType(source?.type || 'BANK_TRANSFER');
     setSourceBalance(String(source?.currentBalance ?? 0));
+    setSourceCreditLimit(String(source?.creditLimit ?? ''));
     setSourceOpen(true);
   };
   const saveSource = async (e: React.FormEvent) => {
@@ -930,6 +1114,9 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
               type: sourceType,
             })
               ? { currentBalance: Number(sourceBalance) }
+              : {}),
+            ...(sourceType === 'CREDIT_CARD'
+              ? { creditLimit: Number(sourceCreditLimit) }
               : {}),
           }),
         },
@@ -1059,6 +1246,8 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
                     {s.type}
                     {s.currentBalance != null &&
                       ` · ${s.type === 'CREDIT_CARD' ? 'Owed' : 'Available'} ${currency(s.currentBalance)}`}
+                    {s.type === 'CREDIT_CARD' &&
+                      ` · Limit ${s.creditLimit == null ? 'not set' : currency(s.creditLimit)}`}
                   </p>
                 </div>
                 <button
@@ -1190,6 +1379,19 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
                   />
                 </label>
               )}
+              {sourceType === 'CREDIT_CARD' && (
+                <label>
+                  Credit limit (₹)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={sourceCreditLimit}
+                    onChange={(e) => setSourceCreditLimit(e.target.value)}
+                    required
+                  />
+                </label>
+              )}
               <button className="primary-button wide" type="submit">
                 Save source
               </button>
@@ -1310,6 +1512,13 @@ function AIPage({ token }: { token: string }) {
     if (isBankBackedSource(source) && !accountId) {
       setMessage('Select a bank account for this payment source.');
       return;
+    }
+    if (source.type === 'CREDIT_CARD' && proposal.type !== 'CREDIT') {
+      const warning = creditLimitWarning(
+        source,
+        Number(source.currentBalance || 0) + Number(proposal.amount),
+      );
+      if (warning && !window.confirm(warning)) return;
     }
     try {
       await api(token, '/api/transactions', {
@@ -1838,6 +2047,29 @@ function TransactionsPage({ token }: { token: string }) {
         throw new Error(
           'Complete every row, choose a valid source, and select a bank account for UPI/debit-card rows',
         );
+      const cardDeltas = new Map<string, number>();
+      for (const transaction of transactions) {
+        const source = sources.find(
+          (item) => item.id === transaction.paymentSourceId,
+        );
+        if (source?.type === 'CREDIT_CARD') {
+          const direction = transaction.type === 'DEBIT' ? 1 : -1;
+          cardDeltas.set(
+            source.id,
+            (cardDeltas.get(source.id) || 0) + direction * transaction.amount,
+          );
+        }
+      }
+      const warnings = [...cardDeltas].flatMap(([sourceId, delta]) => {
+        const source = sources.find((item) => item.id === sourceId);
+        if (!source) return [];
+        const warning = creditLimitWarning(
+          source,
+          Number(source.currentBalance || 0) + delta,
+        );
+        return warning ? [warning] : [];
+      });
+      if (warnings.length && !window.confirm(warnings.join('\n\n'))) return;
       await api(token, '/api/transactions/bulk', {
         method: 'POST',
         body: JSON.stringify({ transactions }),
@@ -2559,19 +2791,34 @@ function MyMoneyPage({ token }: { token: string }) {
             <section className="panel">
               <h2>Cash, Pluxee & credit cards</h2>
               {data.paymentSources.length ? (
-                data.paymentSources.map((source: Source) => (
-                  <div className="asset-row" key={source.id}>
-                    <div>
-                      <strong>{source.name}</strong>
-                      <p>
-                        {source.type === 'CREDIT_CARD'
-                          ? 'Amount owed'
-                          : 'Available balance'}
-                      </p>
+                data.paymentSources.map((source: Source) => {
+                  const owed = Number(source.currentBalance || 0);
+                  const limit =
+                    source.creditLimit == null
+                      ? null
+                      : Number(source.creditLimit);
+                  const overLimit = limit !== null && owed > limit;
+                  return (
+                    <div className="asset-row" key={source.id}>
+                      <div>
+                        <strong>{source.name}</strong>
+                        <p>
+                          {source.type === 'CREDIT_CARD'
+                            ? limit === null
+                              ? `Owed ${currency(owed)} · Set a credit limit in Settings / Users`
+                              : `Owed ${currency(owed)} · Limit ${currency(limit)} · Available ${currency(limit - owed)}`
+                            : 'Available balance'}
+                        </p>
+                        {overLimit && (
+                          <p className="error-box">
+                            Over limit by {currency(owed - (limit || 0))}
+                          </p>
+                        )}
+                      </div>
+                      <b>{currency(source.currentBalance)}</b>
                     </div>
-                    <b>{currency(source.currentBalance)}</b>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <EmptyState
                   title="No tracked payment balances"
@@ -2636,6 +2883,10 @@ function MyMoneyPage({ token }: { token: string }) {
                 ×
               </button>
             </div>
+            <p>
+              Card repayments reduce both the bank balance and the amount owed;
+              they are not recorded as a second expense.
+            </p>
             <form className="form-grid" onSubmit={submitTransfer}>
               <label>
                 From

@@ -21,17 +21,8 @@ export class AuthController {
 
   @UseGuards(JwtAuthGuard)
   @Get('session')
-  session(
-    @Req()
-    req: {
-      user: { sub: string; email: string; role: 'ADMIN' | 'USER' };
-    },
-  ) {
-    return {
-      id: req.user.sub,
-      email: req.user.email,
-      role: req.user.role,
-    };
+  session(@Req() req: { user: { sub: string } }) {
+    return this.auth.session(req.user.sub);
   }
 
   @Post('setup')

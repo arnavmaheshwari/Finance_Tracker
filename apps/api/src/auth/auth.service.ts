@@ -25,6 +25,23 @@ export class AuthService {
     return { needsSetup: count === 0 };
   }
 
+  async session(userId: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, isActive: true, deletedAt: null },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        mustChangePassword: true,
+      },
+    });
+    if (!user) throw new UnauthorizedException();
+    return {
+      ...user,
+      role: user.role === 'ADMIN' ? 'ADMIN' : 'USER',
+    };
+  }
+
   async setupAdmin(input: { name: string; email: string; password: string }) {
     const existing = await this.prisma.user.count({
       where: { deletedAt: null },
@@ -160,7 +177,13 @@ export class AuthService {
     mustChangePassword = false,
   ) {
     const accessToken = await this.jwt.signAsync(
-      { sub: userId, email, role, type: 'access' },
+      {
+        sub: userId,
+        email,
+        role,
+        type: 'access',
+        mustChangePassword,
+      },
       {
         secret: process.env.JWT_ACCESS_SECRET,
         expiresIn: this.ttlSeconds(process.env.JWT_ACCESS_TTL),
