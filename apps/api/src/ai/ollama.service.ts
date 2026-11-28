@@ -1,0 +1,115 @@
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { z } from 'zod';
+
+const ProposedTransactionSchema = z.object({
+  amount: z.number().positive(),
+  category: z.enum(['INVESTMENTS', 'NEEDS', 'WANTS']),
+  subCategory: z.string().trim().min(1).max(100),
+  sourceName: z.string().trim().min(1).max(100),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  type: z.enum(['DEBIT', 'CREDIT']),
+  note: z.string().optional(),
+});
+
+@Injectable()
+export class OllamaService {
+  async status() {
+    try {
+      const base = this.baseUrl();
+      await this.generate(base, 'Reply with OK only.', 120);
+      return {
+        available: true,
+        model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+      };
+    } catch {
+      return {
+        available: false,
+        model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+      };
+    }
+  }
+
+  async insights(summary: {
+    totalSpend?: number;
+    categoryTotals?: Record<string, number>;
+    topSubCategories?: Record<string, number>;
+  }) {
+    if (!process.env.OLLAMA_HOST || !process.env.OLLAMA_PORT) {
+      throw new ServiceUnavailableException(
+        'Ollama host and port are not configured',
+      );
+    }
+    const prompt =
+      'Analyze this aggregated personal-finance summary. Do not infer identities, merchants, or raw notes. ' +
+      `Return 3 concise observations: ${JSON.stringify(summary)}`;
+    try {
+      return { insights: await this.generate(this.baseUrl(), prompt, 600) };
+    } catch {
+      throw new ServiceUnavailableException('Ollama is unreachable');
+    }
+  }
+
+  async proposeNaturalLanguage(text: string) {
+    if (!text.trim())
+      throw new ServiceUnavailableException('Entry text is required');
+    if (!process.env.OLLAMA_HOST || !process.env.OLLAMA_PORT) {
+      throw new ServiceUnavailableException(
+        'Ollama host and port are not configured',
+      );
+    }
+    const prompt =
+      'Convert the entry into strict JSON with keys amount, category, subCategory, sourceName, date, type, and note. ' +
+      'category must be INVESTMENTS, NEEDS, or WANTS; type must be DEBIT or CREDIT; date is YYYY-MM-DD. ' +
+      'Do not include extra text. Entry: ' +
+      text;
+    try {
+      const raw = await this.generate(this.baseUrl(), prompt, 600);
+      const jsonText = raw
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/i, '')
+        .trim();
+      const parsed = ProposedTransactionSchema.parse(JSON.parse(jsonText));
+      return { proposal: parsed, confirmed: false };
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        throw new ServiceUnavailableException(
+          'Ollama returned an invalid transaction proposal',
+        );
+      }
+      throw new ServiceUnavailableException(
+        'Ollama is unreachable or returned invalid JSON',
+      );
+    }
+  }
+
+  private baseUrl() {
+    if (!process.env.OLLAMA_HOST || !process.env.OLLAMA_PORT) {
+      throw new Error('Ollama is not configured');
+    }
+    return `http://${process.env.OLLAMA_HOST}:${process.env.OLLAMA_PORT}`;
+  }
+
+  private async generate(baseUrl: string, prompt: string, timeoutMs: number) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${baseUrl}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OLLAMA_MODEL || 'qwen2.5:7b',
+          prompt,
+          stream: false,
+          format: 'json',
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Ollama returned ${response.status}`);
+      const data = (await response.json()) as { response?: string };
+      if (!data.response) throw new Error('Ollama returned no response');
+      return data.response;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}

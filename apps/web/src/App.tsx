@@ -36,6 +36,9 @@ export function App() {
   const [reminderCount, setReminderCount] = useState(0);
   const [assetTotal, setAssetTotal] = useState(0);
   const [planRemaining, setPlanRemaining] = useState<number>();
+  const [aiText, setAiText] = useState('');
+  const [proposal, setProposal] = useState<Record<string, unknown>>();
+  const [aiMessage, setAiMessage] = useState('');
 
   useEffect(() => {
     if (!accessToken) return;
@@ -134,6 +137,61 @@ export function App() {
     setMessage('Transaction added.');
   };
 
+  const propose = async () => {
+    if (!accessToken || !aiText.trim()) return;
+    setAiMessage('');
+    const response = await fetch('/api/ai/propose', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ text: aiText }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      setAiMessage(data.message || 'AI proposal unavailable');
+      return;
+    }
+    setProposal(data.proposal);
+  };
+
+  const confirmProposal = async () => {
+    if (!accessToken || !proposal) return;
+    const source =
+      sources.find(
+        (item) =>
+          item.name.toLowerCase() === String(proposal.sourceName).toLowerCase(),
+      ) || sources[0];
+    if (!source) {
+      setAiMessage('Create or seed a payment source first.');
+      return;
+    }
+    const response = await fetch('/api/transactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        amount: proposal.amount,
+        date: proposal.date,
+        category: proposal.category,
+        subCategory: proposal.subCategory,
+        paymentSourceId: source.id,
+        type: proposal.type,
+        note: proposal.note,
+      }),
+    });
+    if (!response.ok) {
+      setAiMessage('Could not save the confirmed transaction.');
+      return;
+    }
+    setProposal(undefined);
+    setAiText('');
+    setAiMessage('Confirmed transaction saved.');
+  };
+
   return (
     <main className="min-h-screen bg-slate-950 px-6 py-12 text-slate-50">
       <section className="mx-auto max-w-5xl rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
@@ -195,6 +253,42 @@ export function App() {
             >
               Quick-add INR 450 groceries
             </button>
+            <div className="mt-4 rounded-xl border border-slate-800 p-4">
+              <label className="block text-sm text-slate-300">
+                Natural-language entry
+                <textarea
+                  className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+                  rows={3}
+                  value={aiText}
+                  onChange={(event) => setAiText(event.target.value)}
+                  placeholder="Spent 450 on groceries yesterday via UPI"
+                />
+              </label>
+              <button
+                type="button"
+                className="mt-3 rounded-lg bg-violet-500 px-4 py-2 text-sm font-medium"
+                onClick={propose}
+              >
+                Review proposal
+              </button>
+              {proposal ? (
+                <div className="mt-3 rounded-lg bg-slate-950 p-3 text-sm">
+                  <pre className="overflow-auto text-slate-300">
+                    {JSON.stringify(proposal, null, 2)}
+                  </pre>
+                  <button
+                    type="button"
+                    className="mt-3 rounded-lg bg-emerald-500 px-4 py-2 text-slate-950"
+                    onClick={confirmProposal}
+                  >
+                    Confirm and save
+                  </button>
+                </div>
+              ) : null}
+              {aiMessage ? (
+                <p className="mt-3 text-sm text-slate-300">{aiMessage}</p>
+              ) : null}
+            </div>
             <p className="mt-3 text-sm text-slate-400">
               {transactionCount} transaction(s) in history
             </p>

@@ -9,6 +9,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { RemindersModule } from './reminders/reminders.module';
 import { MyMoneyModule } from './my-money/my-money.module';
 import { MonthlyPlanModule } from './monthly-plan/monthly-plan.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { MonthlyPlanModule } from './monthly-plan/monthly-plan.module';
     RemindersModule,
     MyMoneyModule,
     MonthlyPlanModule,
+    AiModule,
   ],
   providers: [PrismaService],
 })
