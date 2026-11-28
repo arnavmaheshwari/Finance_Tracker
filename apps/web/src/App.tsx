@@ -35,6 +35,7 @@ export function App() {
   }>();
   const [reminderCount, setReminderCount] = useState(0);
   const [assetTotal, setAssetTotal] = useState(0);
+  const [planRemaining, setPlanRemaining] = useState<number>();
 
   useEffect(() => {
     if (!accessToken) return;
@@ -66,6 +67,13 @@ export function App() {
       .then((response) => response.json())
       .then((overview) =>
         setAssetTotal(Number(overview?.totals?.allAssets || 0)),
+      );
+    fetch('/api/monthly-plan', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then((plan) =>
+        setPlanRemaining(plan ? Number(plan.remaining) : undefined),
       );
   }, [accessToken]);
 
@@ -196,6 +204,11 @@ export function App() {
             <p className="mt-1 text-sm text-emerald-300">
               Assets: INR {assetTotal.toFixed(2)}
             </p>
+            {planRemaining !== undefined ? (
+              <p className="mt-1 text-sm text-sky-300">
+                Plan remaining: INR {planRemaining.toFixed(2)}
+              </p>
+            ) : null}
             {dashboard ? (
               <div className="mt-6 grid gap-4 md:grid-cols-2">
                 <div className="rounded-xl border border-slate-800 p-4">

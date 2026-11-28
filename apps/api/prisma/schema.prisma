@@ -175,3 +175,25 @@ model AccountTransfer {
   @@index([fromAccountId])
   @@index([toAccountId])
 }
+
+model MonthlyPlan {
+  id              String    @id @default(cuid())
+  userId          String
+  month           DateTime
+  pluxeeSalary    Decimal   @db.Decimal(18, 2)
+  savingsSalary   Decimal   @db.Decimal(18, 2)
+  rent            Decimal   @db.Decimal(18, 2)
+  food            Decimal   @db.Decimal(18, 2)
+  medicines       Decimal   @db.Decimal(18, 2)
+  investments     Decimal   @db.Decimal(18, 2)
+  transport       Decimal   @db.Decimal(18, 2)
+  utilities       Decimal   @db.Decimal(18, 2)
+  other           Decimal   @db.Decimal(18, 2)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  @@unique([userId, month])
+  @@index([userId])
+  @@index([month])
+}
