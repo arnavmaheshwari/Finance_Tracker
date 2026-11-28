@@ -296,6 +296,9 @@ button:disabled {
   gap: 16px;
   margin-bottom: 16px;
 }
+.dashboard-stats-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .stat-card {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -564,9 +567,43 @@ td small {
 .amount.debit {
   color: #d97706;
 }
+.transaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.danger-button {
+  color: #b91c1c;
+}
+.dark .danger-button {
+  color: #fca5a5;
+}
+.transaction-entry-list {
+  display: grid;
+  gap: 8px;
+}
+.transaction-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--panel2);
+}
+.transaction-entry > div:first-child {
+  min-width: 0;
+}
+.transaction-entry small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .reminder-grid {
   display: grid;
   gap: 12px;
+}
+.reminder-completion-note {
+  margin: -12px 0 16px;
 }
 .reminder-calendar {
   margin-bottom: 16px;
@@ -767,10 +804,16 @@ td small {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.48);
-  z-index: 50;
+  z-index: 29;
   display: grid;
   place-items: center;
   padding: 20px;
+  border: 0;
+  cursor: default;
+}
+.modal-backdrop {
+  z-index: 50;
+  cursor: initial;
 }
 .modal {
   width: min(520px, 100%);
@@ -1268,14 +1311,18 @@ td small {
   .plan-layout {
     grid-template-columns: 1fr;
   }
-  .top-actions .secondary-button span,
-  .top-actions .primary-button span {
+  .top-actions > .secondary-button span,
+  .top-actions > .primary-button span {
     display: none;
   }
-  .top-actions .secondary-button,
-  .top-actions .primary-button {
+  .top-actions > .secondary-button,
+  .top-actions > .primary-button {
     width: 42px;
     padding: 0;
+  }
+  .page-header {
+    flex-wrap: wrap;
+    gap: 12px;
   }
   .chat-form {
     flex-direction: column;

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { App, formatInsightAmounts, groupTransactionRows } from './App';
+import {
+  App,
+  dashboardLiquidBalanceBreakdown,
+  formatInsightAmounts,
+  groupTransactionRows,
+} from './App';
 
 describe('App', () => {
   it('renders the application name', () => {
@@ -18,9 +23,39 @@ describe('App', () => {
     );
   });
 
+  it('breaks dashboard liquid balances into savings, cash, and Pluxee only', () => {
+    expect(
+      dashboardLiquidBalanceBreakdown({
+        accounts: [{ currentBalance: '1200.50' }, { currentBalance: 300 }],
+        paymentSources: [
+          { id: 'cash', name: 'Cash', type: 'CASH', currentBalance: 500 },
+          {
+            id: 'pluxee',
+            name: 'Pluxee',
+            type: 'PREPAID_CARD',
+            currentBalance: '800.25',
+          },
+          {
+            id: 'card',
+            name: 'Credit card',
+            type: 'CREDIT_CARD',
+            currentBalance: 200,
+          },
+          {
+            id: 'wallet',
+            name: 'Other wallet',
+            type: 'WALLET',
+            currentBalance: 100,
+          },
+        ],
+      }),
+    ).toEqual({ savings: 1500.5, cash: 500, pluxee: 800.25 });
+  });
+
   it('combines same-day transactions only when category, sub-category, and source match', () => {
     const grouped = groupTransactionRows([
       {
+        id: 'transaction-1',
         amount: 10.1,
         date: '2026-11-07T00:00:00.000Z',
         category: 'WANTS',
@@ -31,6 +66,7 @@ describe('App', () => {
         account: { bank: 'ICICI Bank' },
       },
       {
+        id: 'transaction-2',
         amount: 20.2,
         date: '2026-11-07T00:00:00.000Z',
         category: 'WANTS',
@@ -57,5 +93,8 @@ describe('App', () => {
       count: 2,
       accounts: ['ICICI Bank', 'Axis Bank'],
     });
+    expect(
+      grouped[0].transactions.map((transaction) => transaction.id),
+    ).toEqual(['transaction-1', 'transaction-2']);
   });
 });

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -40,6 +40,31 @@ type BankAccount = {
   nickname?: string | null;
   currentBalance: number | string;
 };
+
+export const dashboardLiquidBalanceBreakdown = (data: {
+  accounts?: Array<{ currentBalance: number | string }>;
+  paymentSources?: Source[];
+}) => {
+  const paymentSources = data.paymentSources || [];
+  return {
+    savings: (data.accounts || []).reduce(
+      (total, account) => total + Number(account.currentBalance || 0),
+      0,
+    ),
+    cash: paymentSources
+      .filter((source) => source.type === 'CASH')
+      .reduce((total, source) => total + Number(source.currentBalance || 0), 0),
+    pluxee: paymentSources
+      .filter((source) => source.type === 'PREPAID_CARD')
+      .reduce((total, source) => total + Number(source.currentBalance || 0), 0),
+  };
+};
+
+const sourceBalanceTotal = (sources: Source[]) =>
+  sources.reduce(
+    (total, source) => total + Number(source.currentBalance || 0),
+    0,
+  );
 
 const isBankBackedSource = (source?: Source) =>
   Boolean(
@@ -121,14 +146,16 @@ const dateKey = (value: string | Date) => {
 };
 
 type TransactionRow = {
+  id?: string;
   amount: number | string;
   date: string | Date;
   category: string;
   subCategory: string;
   type: string;
+  note?: string | null;
   paymentSourceId?: string;
   paymentSource?: { id?: string; name?: string };
-  account?: { nickname?: string | null; bank: string } | null;
+  account?: { id?: string; nickname?: string | null; bank: string } | null;
 };
 
 export const groupTransactionRows = (rows: TransactionRow[]) => {
@@ -144,6 +171,7 @@ export const groupTransactionRows = (rows: TransactionRow[]) => {
       amountCents: number;
       count: number;
       accounts: Set<string>;
+      transactions: TransactionRow[];
     }
   >();
   for (const row of rows) {
@@ -169,11 +197,13 @@ export const groupTransactionRows = (rows: TransactionRow[]) => {
         amountCents: 0,
         count: 0,
         accounts: new Set<string>(),
+        transactions: [],
       };
       grouped.set(key, group);
     }
     group.amountCents += Math.round(Number(row.amount) * 100);
     group.count += 1;
+    group.transactions.push(row);
     if (row.account) {
       group.accounts.add(row.account.nickname || row.account.bank);
     }
@@ -278,6 +308,7 @@ export function App() {
     return (NAV.some((n) => n.id === path) ? path : 'dashboard') as Route;
   });
   const [mobileNav, setMobileNav] = useState(false);
+  const [aiPageVisited, setAiPageVisited] = useState(route === 'ai');
 
   useEffect(() => {
     if (!token) {
@@ -334,13 +365,18 @@ export function App() {
     }
     const onPop = () => {
       const path = window.location.pathname.slice(1);
-      setRoute((NAV.some((n) => n.id === path) ? path : 'dashboard') as Route);
+      const next = (
+        NAV.some((n) => n.id === path) ? path : 'dashboard'
+      ) as Route;
+      if (next === 'ai') setAiPageVisited(true);
+      setRoute(next);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
   const navigate = (next: Route) => {
+    if (next === 'ai') setAiPageVisited(true);
     setRoute(next);
     setMobileNav(false);
     window.history.pushState({}, '', `/${next}`);
@@ -482,15 +518,21 @@ export function App() {
           </div>
         </header>
         <main className="content">
-          {route === 'dashboard' && (
-            <DashboardPage token={token} navigate={navigate} />
+          <div>
+            {route === 'dashboard' && (
+              <DashboardPage token={token} navigate={navigate} />
+            )}
+            {route === 'transactions' && <TransactionsPage token={token} />}
+            {route === 'reminders' && <RemindersPage token={token} />}
+            {route === 'money' && <MyMoneyPage token={token} />}
+            {route === 'plan' && <MonthlyPlanPage token={token} />}
+            {route === 'settings' && <SettingsPage token={token} user={user} />}
+          </div>
+          {(route === 'ai' || aiPageVisited) && (
+            <div hidden={route !== 'ai'}>
+              <AIPage token={token} />
+            </div>
           )}
-          {route === 'transactions' && <TransactionsPage token={token} />}
-          {route === 'reminders' && <RemindersPage token={token} />}
-          {route === 'money' && <MyMoneyPage token={token} />}
-          {route === 'plan' && <MonthlyPlanPage token={token} />}
-          {route === 'settings' && <SettingsPage token={token} user={user} />}
-          {route === 'ai' && <AIPage token={token} />}
         </main>
       </div>
     </div>
@@ -2016,7 +2058,11 @@ function DashboardPage({
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
-  const [liquidAmount, setLiquidAmount] = useState(0);
+  const [liquidBalances, setLiquidBalances] = useState({
+    savings: 0,
+    cash: 0,
+    pluxee: 0,
+  });
   const [due, setDue] = useState(0);
   const refresh = async () => {
     setError('');
@@ -2029,18 +2075,7 @@ function DashboardPage({
       ]);
       setData(d);
       setCount(Array.isArray(t) ? t.length : 0);
-      const trackedLiquid = (a?.paymentSources || [])
-        .filter((source: Source) => source.type !== 'CREDIT_CARD')
-        .reduce(
-          (sum: number, source: Source) =>
-            sum + Number(source.currentBalance || 0),
-          0,
-        );
-      setLiquidAmount(
-        Number(a?.totals?.savings || 0) +
-          Number(a?.totals?.fixedDeposits || 0) +
-          trackedLiquid,
-      );
+      setLiquidBalances(dashboardLiquidBalanceBreakdown(a || {}));
       setDue(Array.isArray(r) ? r.length : 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load dashboard');
@@ -2063,7 +2098,7 @@ function DashboardPage({
   return (
     <>
       <PageHeader title="Dashboard" subtitle="A clear view of your month" />
-      <div className="stats-grid">
+      <div className="stats-grid dashboard-stats-grid">
         <Stat
           label="Monthly spend"
           value={currency(data.totals?.spend)}
@@ -2071,8 +2106,18 @@ function DashboardPage({
         />
         <Stat label="Transactions" value={String(count)} tone="violet" />
         <Stat
-          label="Liquid balances"
-          value={currency(liquidAmount)}
+          label="Savings account liquid balance"
+          value={currency(liquidBalances.savings)}
+          tone="green"
+        />
+        <Stat
+          label="Cash liquid balance"
+          value={currency(liquidBalances.cash)}
+          tone="amber"
+        />
+        <Stat
+          label="Pluxee liquid balance"
+          value={currency(liquidBalances.pluxee)}
           tone="green"
         />
         <Stat label="Due reminders" value={String(due)} tone="amber" />
@@ -2208,6 +2253,19 @@ function TransactionsPage({ token }: { token: string }) {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [bulkRows, setBulkRows] = useState<any[]>([]);
   const [paste, setPaste] = useState('');
+  const [expandedGroupKey, setExpandedGroupKey] = useState('');
+  const [editingTransaction, setEditingTransaction] =
+    useState<TransactionRow | null>(null);
+  const [transactionForm, setTransactionForm] = useState({
+    amount: '',
+    date: '',
+    category: 'NEEDS',
+    subCategory: '',
+    type: 'DEBIT' as 'DEBIT' | 'CREDIT',
+    paymentSourceId: '',
+    accountId: '',
+    note: '',
+  });
   const refresh = () => {
     setLoading(true);
     setError('');
@@ -2218,8 +2276,14 @@ function TransactionsPage({ token }: { token: string }) {
   };
   useEffect(() => {
     refresh();
-    api<Source[]>(token, '/api/payment-sources')
-      .then(setSources)
+    Promise.all([
+      api<Source[]>(token, '/api/payment-sources'),
+      api<{ accounts: BankAccount[] }>(token, '/api/my-money'),
+    ])
+      .then(([sourceRows, money]) => {
+        setSources(sourceRows);
+        setAccounts(money.accounts);
+      })
       .catch((e) => setError(e.message));
     window.addEventListener('ft-refresh', refresh);
     return () => window.removeEventListener('ft-refresh', refresh);
@@ -2237,6 +2301,78 @@ function TransactionsPage({ token }: { token: string }) {
         .catch((e) => setError(e.message));
     }
   }, [bulkOpen, token]);
+  const editTransaction = (transaction: TransactionRow) => {
+    setEditingTransaction(transaction);
+    setTransactionForm({
+      amount: String(transaction.amount),
+      date: dateKey(transaction.date),
+      category: transaction.category,
+      subCategory: transaction.subCategory,
+      type: transaction.type === 'CREDIT' ? 'CREDIT' : 'DEBIT',
+      paymentSourceId:
+        transaction.paymentSourceId || transaction.paymentSource?.id || '',
+      accountId: transaction.account?.id || '',
+      note: transaction.note || '',
+    });
+    setError('');
+  };
+  const saveTransaction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTransaction?.id) {
+      setError('This transaction cannot be edited because its ID is missing.');
+      return;
+    }
+    const source = sources.find(
+      (item) => item.id === transactionForm.paymentSourceId,
+    );
+    if (isBankBackedSource(source) && !transactionForm.accountId) {
+      setError('Select the bank account used for this transaction.');
+      return;
+    }
+    try {
+      await api(token, `/api/transactions/${editingTransaction.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          amount: Number(transactionForm.amount),
+          date: new Date(transactionForm.date).toISOString(),
+          category:
+            transactionForm.type === 'CREDIT'
+              ? 'INCOME'
+              : transactionForm.category,
+          subCategory: transactionForm.subCategory,
+          type: transactionForm.type,
+          paymentSourceId: transactionForm.paymentSourceId,
+          accountId: transactionForm.accountId || null,
+          note: transactionForm.note,
+        }),
+      });
+      setEditingTransaction(null);
+      window.dispatchEvent(new Event('ft-refresh'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update transaction');
+    }
+  };
+  const deleteTransaction = async (transaction: TransactionRow) => {
+    if (!transaction.id) {
+      setError('This transaction cannot be deleted because its ID is missing.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Delete "${transaction.subCategory}" for ${currency(transaction.amount)}? Any tracked balance change will be reversed.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/transactions/${transaction.id}`, {
+        method: 'DELETE',
+      });
+      window.dispatchEvent(new Event('ft-refresh'));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete transaction');
+    }
+  };
   const filtered = rows.filter((row) => {
     const accountName = row.account
       ? row.account.nickname || row.account.bank
@@ -2534,48 +2670,305 @@ function TransactionsPage({ token }: { token: string }) {
                   <th>Type</th>
                   <th>Payment source / account</th>
                   <th className="right">Amount</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {groupedRows.map((row) => (
-                  <tr
-                    key={`${row.date}|${row.category}|${row.subCategory}|${row.paymentSourceId}|${row.type}`}
-                  >
-                    <td>{formatDateInIst(row.date)}</td>
-                    <td>
-                      <strong>{row.subCategory}</strong>
-                      {row.count > 1 && (
-                        <small>
-                          {row.count} matching transactions combined
-                        </small>
+                {groupedRows.map((row) => {
+                  const groupKey = `${row.date}|${row.category}|${row.subCategory}|${row.paymentSourceId}|${row.type}`;
+                  const expanded = expandedGroupKey === groupKey;
+                  return (
+                    <Fragment key={groupKey}>
+                      <tr>
+                        <td>{formatDateInIst(row.date)}</td>
+                        <td>
+                          <strong>{row.subCategory}</strong>
+                          {row.count > 1 && (
+                            <small>
+                              {row.count} matching transactions combined
+                            </small>
+                          )}
+                        </td>
+                        <td>
+                          <span className="tag">{row.category}</span>
+                        </td>
+                        <td>
+                          {row.type === 'CREDIT'
+                            ? 'Credit · income'
+                            : 'Debit · expense'}
+                        </td>
+                        <td>
+                          {row.paymentSourceName}
+                          {row.accounts.length > 0 &&
+                            ` · ${row.accounts.join(', ')}`}
+                        </td>
+                        <td
+                          className={`right amount ${row.type === 'CREDIT' ? 'credit' : 'debit'}`}
+                        >
+                          {row.type === 'CREDIT' ? '+' : '−'}
+                          {currency(row.amount)}
+                        </td>
+                        <td>
+                          {row.count > 1 ? (
+                            <button
+                              className="secondary-button"
+                              type="button"
+                              onClick={() =>
+                                setExpandedGroupKey(expanded ? '' : groupKey)
+                              }
+                            >
+                              {expanded ? 'Hide entries' : 'Review entries'}
+                            </button>
+                          ) : (
+                            <div className="transaction-actions">
+                              <button
+                                className="secondary-button"
+                                type="button"
+                                onClick={() =>
+                                  editTransaction(row.transactions[0])
+                                }
+                              >
+                                Edit
+                              </button>
+                              <button
+                                className="secondary-button danger-button"
+                                type="button"
+                                onClick={() =>
+                                  deleteTransaction(row.transactions[0])
+                                }
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr>
+                          <td colSpan={7}>
+                            <div className="transaction-entry-list">
+                              {row.transactions.map((transaction, index) => (
+                                <div
+                                  className="transaction-entry"
+                                  key={transaction.id || index}
+                                >
+                                  <div>
+                                    <strong>
+                                      {currency(transaction.amount)} ·{' '}
+                                      {formatDateInIst(transaction.date)}
+                                    </strong>
+                                    <small>
+                                      {transaction.paymentSource?.name ||
+                                        row.paymentSourceName}
+                                      {transaction.account
+                                        ? ` · ${transaction.account.nickname || transaction.account.bank}`
+                                        : ''}
+                                      {transaction.note
+                                        ? ` · ${transaction.note}`
+                                        : ''}
+                                    </small>
+                                  </div>
+                                  <div className="transaction-actions">
+                                    <button
+                                      className="secondary-button"
+                                      type="button"
+                                      disabled={!transaction.id}
+                                      onClick={() =>
+                                        editTransaction(transaction)
+                                      }
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      className="secondary-button danger-button"
+                                      type="button"
+                                      disabled={!transaction.id}
+                                      onClick={() =>
+                                        deleteTransaction(transaction)
+                                      }
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td>
-                      <span className="tag">{row.category}</span>
-                    </td>
-                    <td>
-                      {row.type === 'CREDIT'
-                        ? 'Credit · income'
-                        : 'Debit · expense'}
-                    </td>
-                    <td>
-                      {row.paymentSourceName}
-                      {row.accounts.length > 0 &&
-                        ` · ${row.accounts.join(', ')}`}
-                    </td>
-                    <td
-                      className={`right amount ${row.type === 'CREDIT' ? 'credit' : 'debit'}`}
-                    >
-                      {row.type === 'CREDIT' ? '+' : '−'}
-                      {currency(row.amount)}
-                    </td>
-                  </tr>
-                ))}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </section>
+      {editingTransaction && (
+        <div className="modal-backdrop">
+          <section className="modal" role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <h2>Edit transaction</h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setEditingTransaction(null)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="form-grid" onSubmit={saveTransaction}>
+              <label>
+                Amount (INR, ₹)
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  value={transactionForm.amount}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      amount: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={transactionForm.date}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      date: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Type
+                <select
+                  value={transactionForm.type}
+                  onChange={(e) => {
+                    const type = e.target.value as 'DEBIT' | 'CREDIT';
+                    setTransactionForm({
+                      ...transactionForm,
+                      type,
+                      category: type === 'CREDIT' ? 'INCOME' : 'NEEDS',
+                    });
+                  }}
+                >
+                  <option value="DEBIT">Debit — expense / money out</option>
+                  <option value="CREDIT">Credit — income / money in</option>
+                </select>
+              </label>
+              <label>
+                Category
+                <select
+                  value={transactionForm.category}
+                  disabled={transactionForm.type === 'CREDIT'}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      category: e.target.value,
+                    })
+                  }
+                >
+                  <option value="NEEDS">Needs</option>
+                  <option value="WANTS">Wants</option>
+                  <option value="INVESTMENTS">Investments</option>
+                  {transactionForm.type === 'CREDIT' && (
+                    <option value="INCOME">Income</option>
+                  )}
+                </select>
+              </label>
+              <label>
+                Sub-category
+                <input
+                  value={transactionForm.subCategory}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      subCategory: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Payment source
+                <select
+                  value={transactionForm.paymentSourceId}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      paymentSourceId: e.target.value,
+                      accountId: '',
+                    })
+                  }
+                  required
+                >
+                  {sources.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {source.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {supportsLinkedAccount(
+                sources.find(
+                  (source) => source.id === transactionForm.paymentSourceId,
+                ),
+              ) && (
+                <label>
+                  Bank account
+                  <select
+                    value={transactionForm.accountId}
+                    onChange={(e) =>
+                      setTransactionForm({
+                        ...transactionForm,
+                        accountId: e.target.value,
+                      })
+                    }
+                    required={isBankBackedSource(
+                      sources.find(
+                        (source) =>
+                          source.id === transactionForm.paymentSourceId,
+                      ),
+                    )}
+                  >
+                    <option value="">Select bank account</option>
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.nickname || account.bank}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Note
+                <input
+                  value={transactionForm.note}
+                  onChange={(e) =>
+                    setTransactionForm({
+                      ...transactionForm,
+                      note: e.target.value,
+                    })
+                  }
+                />
+              </label>
+              {error && <div className="error-box">{error}</div>}
+              <button className="primary-button wide" type="submit">
+                Save changes
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
       {bulkOpen && (
         <div className="modal-backdrop">
           <section className="modal" style={{ width: 'min(900px,100%)' }}>
@@ -2987,6 +3380,11 @@ function RemindersPage({ token }: { token: string }) {
           </button>
         }
       />
+      <p className="muted reminder-completion-note">
+        For recurring reminders, Done completes this occurrence and advances it
+        to the next scheduled date. Future occurrences stay active; a one-time
+        reminder is completed.
+      </p>
       {error && <ErrorState message={error} />}
       {loading ? (
         <div className="loading-inline">
@@ -3069,26 +3467,24 @@ function RemindersPage({ token }: { token: string }) {
                     cell.date < maturity
                   );
                 });
-                const windowStarts = maturityWindows.filter(
-                  (deposit) =>
-                    shiftDateKey(dateKey(deposit.maturityDate), -7) ===
-                    cell.date,
-                );
                 const events = [
-                  ...dayReminders.map((event) => ({
-                    id: event.id,
-                    title: event.title,
-                    type: 'reminder',
-                  })),
-                  ...windowStarts.map((deposit) => ({
+                  ...maturityWindows.map((deposit) => ({
                     id: `fd-window-${deposit.id}`,
-                    title: `FD maturity week · ${deposit.bank}`,
+                    title: `FD maturity week · ${deposit.bank} · ${currency(deposit.principal)} · matures ${formatDateInIst(deposit.maturityDate)}`,
+                    label: `FD: ${deposit.bank}`,
                     type: 'maturity-window',
                   })),
                   ...maturities.map((deposit) => ({
                     id: `fd-${deposit.id}`,
                     title: `FD matures · ${deposit.bank}`,
+                    label: `FD matures · ${deposit.bank}`,
                     type: 'maturity',
+                  })),
+                  ...dayReminders.map((event) => ({
+                    id: event.id,
+                    title: event.title,
+                    label: event.title,
+                    type: 'reminder',
                   })),
                 ];
                 const todayKey = dateKey(new Date());
@@ -3106,7 +3502,12 @@ function RemindersPage({ token }: { token: string }) {
                     key={cell.date}
                     title={
                       maturityWindows.length
-                        ? 'Week before fixed-deposit maturity'
+                        ? maturityWindows
+                            .map(
+                              (deposit) =>
+                                `FD: ${deposit.bank} · ${currency(deposit.principal)} · matures ${formatDateInIst(deposit.maturityDate)}`,
+                            )
+                            .join('\n')
                         : undefined
                     }
                   >
@@ -3118,7 +3519,7 @@ function RemindersPage({ token }: { token: string }) {
                           key={event.id}
                           title={event.title}
                         >
-                          {event.title}
+                          {event.label}
                         </span>
                       ))}
                       {events.length > 2 && (
@@ -3428,6 +3829,65 @@ function MyMoneyPage({ token }: { token: string }) {
       );
     }
   };
+  const paymentSources: Source[] = data?.paymentSources || [];
+  const cashSources = paymentSources.filter((source) => source.type === 'CASH');
+  const pluxeeSources = paymentSources.filter(
+    (source) => source.type === 'PREPAID_CARD',
+  );
+  const creditCardSources = paymentSources.filter(
+    (source) => source.type === 'CREDIT_CARD',
+  );
+  const otherSources = paymentSources.filter(
+    (source) => !['CASH', 'PREPAID_CARD', 'CREDIT_CARD'].includes(source.type),
+  );
+  const paymentSourceRows = (sources: Source[]) =>
+    sources.length ? (
+      sources.map((source) => {
+        const owed = Number(source.currentBalance || 0);
+        const limit =
+          source.creditLimit == null ? null : Number(source.creditLimit);
+        const overLimit = limit !== null && owed > limit;
+        return (
+          <div className="asset-row" key={source.id}>
+            <div>
+              <strong>{source.name}</strong>
+              <p>
+                {source.type === 'CREDIT_CARD'
+                  ? limit === null
+                    ? `Owed ${currency(owed)} · Set a credit limit in Settings / Users`
+                    : `Owed ${currency(owed)} · Limit ${currency(limit)} · Available ${currency(limit - owed)}`
+                  : source.type === 'CASH'
+                    ? 'Cash · Available balance'
+                    : 'Available balance'}
+              </p>
+              {overLimit && (
+                <p className="error-box">
+                  Over limit by {currency(owed - (limit || 0))}
+                </p>
+              )}
+            </div>
+            <div className="asset-row-actions">
+              <b>{currency(source.currentBalance)}</b>
+              {source.type === 'CASH' && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => {
+                    setEditingCash(source);
+                    setCashBalance(String(source.currentBalance ?? 0));
+                    setError('');
+                  }}
+                >
+                  Edit balance
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })
+    ) : (
+      <EmptyState title="No balances" detail="No sources in this category." />
+    );
   return (
     <>
       <PageHeader
@@ -3472,13 +3932,18 @@ function MyMoneyPage({ token }: { token: string }) {
               tone="blue"
             />
             <Stat
-              label="Savings"
+              label="Savings accounts"
               value={currency(data.totals.savings)}
               tone="green"
             />
             <Stat
-              label="Cash & Pluxee"
-              value={currency(data.totals.paymentSourceAssets)}
+              label="Cash"
+              value={currency(sourceBalanceTotal(cashSources))}
+              tone="amber"
+            />
+            <Stat
+              label="Pluxee"
+              value={currency(sourceBalanceTotal(pluxeeSources))}
               tone="amber"
             />
             <Stat
@@ -3526,62 +3991,23 @@ function MyMoneyPage({ token }: { token: string }) {
               )}
             </section>
             <section className="panel">
-              <h2>Cash, Pluxee & credit cards</h2>
-              {data.paymentSources.length ? (
-                data.paymentSources.map((source: Source) => {
-                  const owed = Number(source.currentBalance || 0);
-                  const limit =
-                    source.creditLimit == null
-                      ? null
-                      : Number(source.creditLimit);
-                  const overLimit = limit !== null && owed > limit;
-                  return (
-                    <div className="asset-row" key={source.id}>
-                      <div>
-                        <strong>{source.name}</strong>
-                        <p>
-                          {source.type === 'CREDIT_CARD'
-                            ? limit === null
-                              ? `Owed ${currency(owed)} · Set a credit limit in Settings / Users`
-                              : `Owed ${currency(owed)} · Limit ${currency(limit)} · Available ${currency(limit - owed)}`
-                            : source.type === 'CASH'
-                              ? 'Cash · Available balance'
-                              : 'Available balance'}
-                        </p>
-                        {overLimit && (
-                          <p className="error-box">
-                            Over limit by {currency(owed - (limit || 0))}
-                          </p>
-                        )}
-                      </div>
-                      <div className="asset-row-actions">
-                        <b>{currency(source.currentBalance)}</b>
-                        {source.type === 'CASH' && (
-                          <button
-                            className="secondary-button"
-                            type="button"
-                            onClick={() => {
-                              setEditingCash(source);
-                              setCashBalance(
-                                String(source.currentBalance ?? 0),
-                              );
-                              setError('');
-                            }}
-                          >
-                            Edit balance
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <EmptyState
-                  title="No tracked payment balances"
-                  detail="Set current balances for Pluxee, cash, or credit-card sources in Settings / Users."
-                />
-              )}
+              <h2>Cash</h2>
+              {paymentSourceRows(cashSources)}
             </section>
+            <section className="panel">
+              <h2>Pluxee</h2>
+              {paymentSourceRows(pluxeeSources)}
+            </section>
+            <section className="panel">
+              <h2>Credit cards</h2>
+              {paymentSourceRows(creditCardSources)}
+            </section>
+            {otherSources.length > 0 && (
+              <section className="panel">
+                <h2>Other tracked balances</h2>
+                {paymentSourceRows(otherSources)}
+              </section>
+            )}
             <section className="panel">
               <h2>Fixed deposits</h2>
               {data.deposits.some((d: any) => !d.closed) ? (
