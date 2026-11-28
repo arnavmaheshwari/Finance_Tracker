@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -27,6 +27,17 @@ export class MyMoneyRepository {
     });
   }
 
+  trackedSources(userId: string) {
+    return this.prisma.paymentSource.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        type: { notIn: ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'] },
+      },
+      orderBy: { name: 'asc' },
+    });
+  }
+
   createFund(userId: string, data: Record<string, unknown>) {
     return this.prisma.mutualFund.create({
       data: { ...(data as Prisma.MutualFundUncheckedCreateInput), userId },
@@ -49,49 +60,94 @@ export class MyMoneyRepository {
     userId: string,
     input: {
       fromAccountId: string;
-      toAccountId: string;
+      toAccountId?: string;
+      toPaymentSourceId?: string;
       amount: number;
-      description?: string;
+      description: string;
     },
   ) {
     return this.prisma.$transaction(async (tx) => {
+      if (Boolean(input.toAccountId) === Boolean(input.toPaymentSourceId)) {
+        throw new BadRequestException(
+          'Choose exactly one transfer destination',
+        );
+      }
       const from = await tx.savingsAccount.findFirst({
         where: { id: input.fromAccountId, userId, deletedAt: null },
       });
-      const to = await tx.savingsAccount.findFirst({
-        where: { id: input.toAccountId, userId, deletedAt: null },
-      });
-      if (!from || !to) throw new Error('Account not found');
-      if (from.id === to.id)
-        throw new Error('Source and destination must differ');
-      if (Number(from.currentBalance) < input.amount) {
-        throw new Error('Insufficient funds');
+      if (!from) throw new BadRequestException('Source account not found');
+      const amount = new Prisma.Decimal(input.amount);
+
+      let toAccountId: string | null = null;
+      let toPaymentSourceId: string | null = null;
+      if (input.toAccountId) {
+        const to = await tx.savingsAccount.findFirst({
+          where: { id: input.toAccountId, userId, deletedAt: null },
+        });
+        if (!to) throw new BadRequestException('Destination account not found');
+        if (from.id === to.id)
+          throw new BadRequestException('Source and destination must differ');
+        toAccountId = to.id;
+        await tx.savingsAccount.update({
+          where: { id: to.id },
+          data: {
+            currentBalance: {
+              increment: new Prisma.Decimal(input.amount),
+            },
+          },
+        });
+      } else {
+        const card = await tx.paymentSource.findFirst({
+          where: {
+            id: input.toPaymentSourceId,
+            userId,
+            type: 'CREDIT_CARD',
+            deletedAt: null,
+          },
+        });
+        if (!card)
+          throw new BadRequestException('Credit card source not found');
+        toPaymentSourceId = card.id;
+        const repayment = await tx.paymentSource.updateMany({
+          where: {
+            id: card.id,
+            userId,
+            deletedAt: null,
+            currentBalance: { gte: amount },
+          },
+          data: {
+            currentBalance: { decrement: amount },
+          },
+        });
+        if (repayment.count === 0) {
+          throw new BadRequestException(
+            'Repayment cannot exceed the card balance owed',
+          );
+        }
       }
 
-      await tx.savingsAccount.update({
-        where: { id: from.id },
+      const withdrawal = await tx.savingsAccount.updateMany({
+        where: {
+          id: from.id,
+          userId,
+          deletedAt: null,
+          currentBalance: { gte: amount },
+        },
         data: {
-          currentBalance: new Prisma.Decimal(
-            Number(from.currentBalance) - input.amount,
-          ),
+          currentBalance: { decrement: amount },
         },
       });
-      await tx.savingsAccount.update({
-        where: { id: to.id },
-        data: {
-          currentBalance: new Prisma.Decimal(
-            Number(to.currentBalance) + input.amount,
-          ),
-        },
-      });
+      if (withdrawal.count === 0)
+        throw new BadRequestException('Insufficient funds');
       return tx.accountTransfer.create({
         data: {
           userId,
           fromAccountId: from.id,
-          toAccountId: to.id,
+          toAccountId,
+          toPaymentSourceId,
           amount: input.amount,
           date: new Date(),
-          description: input.description?.trim() || null,
+          description: input.description.trim(),
         },
       });
     });

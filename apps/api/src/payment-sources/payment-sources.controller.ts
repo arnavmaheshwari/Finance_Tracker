@@ -25,7 +25,13 @@ export class PaymentSourcesController {
   @Post()
   create(
     @Req() req: { user: { sub: string } },
-    @Body() body: { name: string; type: string; metadata?: string },
+    @Body()
+    body: {
+      name: string;
+      type: string;
+      metadata?: string;
+      currentBalance?: number;
+    },
   ) {
     return this.service.create(req.user.sub, body);
   }
@@ -34,7 +40,13 @@ export class PaymentSourcesController {
   update(
     @Req() req: { user: { sub: string } },
     @Param('id') id: string,
-    @Body() body: { name?: string; type?: string; metadata?: string },
+    @Body()
+    body: {
+      name?: string;
+      type?: string;
+      metadata?: string;
+      currentBalance?: number;
+    },
   ) {
     return this.service.update(req.user.sub, id, body);
   }

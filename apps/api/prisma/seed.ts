@@ -50,7 +50,14 @@ async function main() {
     });
     if (!existing) {
       await prisma.paymentSource.create({
-        data: { userId: seedAdmin.id, name, type },
+        data: {
+          userId: seedAdmin.id,
+          name,
+          type,
+          currentBalance: ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(type)
+            ? null
+            : 0,
+        },
       });
     }
   }

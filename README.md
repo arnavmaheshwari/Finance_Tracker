@@ -8,11 +8,12 @@ with support for up to four users.
 - First-run administrator setup and protected JWT login
 - Admin-managed users, password changes, deactivation, and password reset
 - Debit/credit transactions, categories, sub-categories, payment sources, bulk entry,
-  filtering, search, and CSV export
+  filtering, search, and CSV export; income and spending update tracked balances
 - Monthly dashboard, spending trends, category/source charts, and heatmap data
 - Recurring reminders, snooze, completion, and IST cron processing
-- Mutual funds, fixed deposits, savings accounts, low-balance alerts, and account transfers
-- Monthly salary and planned-expense calculations
+- Mutual funds, fixed deposits, savings accounts, low-balance alerts, bank transfers,
+  and credit-card repayments
+- Monthly salary estimates and user-defined planned-expense categories
 - Local Ollama insights and confirm-before-save natural-language transaction entry
 - Responsive Tailwind UI with dark/light mode
 
@@ -64,14 +65,14 @@ If Windows Authentication cannot be used by Prisma, create a dedicated
 
 ### Database migrations
 
-Apply all migrations from the API package:
+Apply checked-in migrations from the API package:
 
 ```powershell
-corepack pnpm --dir apps/api prisma:migrate
+corepack pnpm --dir apps/api exec prisma migrate deploy --schema prisma/schema.prisma
 ```
 
-The migration command is interactive on a first migration run. For a fresh local
-database, `prisma migrate dev` creates and applies migrations.
+Back up an existing database before deploying an application update that changes
+the schema. Do not use `migrate reset` for a database containing financial data.
 
 ### Development seed
 
@@ -113,13 +114,22 @@ not use **First-run setup** again once an admin exists. After signing in:
    your real password in chat.
 2. Visit **Dashboard** for this month's totals and charts.
 3. Use **Transactions** to record, filter, search, or export income and
-   expenses. Edit the generic payment sources in **Settings / Users** or add
-   more before recording transactions.
+   expenses. Select **Debit** for spending and **Credit** for income. UPI,
+   debit-card, and bank-transfer entries also require the bank account to use;
+   those entries update that account's balance. Edit generic payment sources in
+   **Settings / Users** or add more before recording transactions.
 4. Use **Reminders** for recurring bills and one-time transaction reminders.
-5. Use **My Money** for savings accounts, fixed deposits, mutual-fund details,
-   and transfers between your accounts.
-6. Use **Monthly Plan** to enter salary timing and planned monthly expenses.
-7. **AI Assistant** is optional and requires Ollama running locally at
+5. In **Settings / Users**, set opening balances for Pluxee, cash, or other
+   tracked wallets. Their debit transactions reduce the available balance.
+   Credit-card debit transactions increase the amount owed; use **My Money /
+   Transfer** to pay the card from a bank account. Transfers require a
+   description and do not create a second expense.
+6. Use **My Money** for savings accounts, fixed deposits, and mutual-fund
+   details. Bank-to-bank transfers update both account balances.
+7. Use **Monthly Plan** to enter salary estimates and add any planned-expense
+   categories you need. A plan is an estimate only: record each salary as a
+   **Credit** transaction when it is actually received to update balances.
+8. **AI Assistant** is optional and requires Ollama running locally at
    `127.0.0.1:11434`.
 
 The development seed contains six generic payment sources. It creates no

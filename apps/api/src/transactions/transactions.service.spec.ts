@@ -29,6 +29,62 @@ describe('TransactionsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('requires a bank account for debit-card and UPI transactions', async () => {
+    const service = new TransactionsService(
+      { create: vi.fn() } as never,
+      {
+        paymentSource: {
+          findFirst: vi.fn(async () => ({
+            id: 'source-1',
+            type: 'DEBIT_CARD',
+          })),
+        },
+        savingsAccount: { findFirst: vi.fn() },
+      } as never,
+    );
+
+    await expect(
+      service.create('user-a', {
+        amount: 450,
+        date: '2026-11-28',
+        category: 'NEEDS',
+        subCategory: 'Groceries',
+        paymentSourceId: 'source-1',
+        type: 'DEBIT',
+      }),
+    ).rejects.toThrow('Select the bank account used for this payment source');
+  });
+
+  it('accepts a user-defined income transaction category', async () => {
+    const repository = { create: vi.fn(async () => ({ id: 'transaction-1' })) };
+    const service = new TransactionsService(
+      repository as never,
+      {
+        paymentSource: {
+          findFirst: vi.fn(async () => ({
+            id: 'source-1',
+            type: 'PREPAID_CARD',
+          })),
+        },
+        savingsAccount: { findFirst: vi.fn() },
+      } as never,
+    );
+
+    await service.create('user-a', {
+      amount: 1000,
+      date: '2026-11-28',
+      category: 'INCOME',
+      subCategory: 'Salary',
+      paymentSourceId: 'source-1',
+      type: 'CREDIT',
+    });
+
+    expect(repository.create).toHaveBeenCalledWith(
+      'user-a',
+      expect.objectContaining({ category: 'INCOME', type: 'CREDIT' }),
+    );
+  });
+
   it('rejects bulk entries above the batch limit', async () => {
     const service = new TransactionsService({} as never, {} as never);
     await expect(

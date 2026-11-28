@@ -8,77 +8,83 @@ datasource db {
 }
 
 model User {
-  id                    String          @id @default(cuid())
-  name                  String
-  email                 String          @unique
-  passwordHash          String
-  role                  String          @default("USER")
-  mustChangePassword    Boolean         @default(false)
-  isActive              Boolean         @default(true)
-  lastLoginAt           DateTime?
-  createdAt             DateTime        @default(now())
-  updatedAt             DateTime        @updatedAt
-  deletedAt             DateTime?
-  refreshSessions       RefreshSession[]
+  id                 String           @id @default(cuid())
+  name               String
+  email              String           @unique
+  passwordHash       String
+  role               String           @default("USER")
+  mustChangePassword Boolean          @default(false)
+  isActive           Boolean          @default(true)
+  lastLoginAt        DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  deletedAt          DateTime?
+  refreshSessions    RefreshSession[]
 
   @@index([role])
   @@index([isActive])
 }
 
 model RefreshSession {
-  id            String    @id @default(cuid())
-  userId        String
-  tokenHash     String    @unique
-  rememberMe    Boolean   @default(false)
-  expiresAt     DateTime
-  revokedAt     DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  deletedAt     DateTime?
-  user          User      @relation(fields: [userId], references: [id])
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  rememberMe Boolean   @default(false)
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id])
 
   @@index([userId])
   @@index([expiresAt])
 }
 
 model PaymentSource {
-  id        String        @id @default(cuid())
-  userId    String
-  name      String
-  type      String
-  metadata  String?
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
-  deletedAt DateTime?
-  transactions Transaction[]
+  id             String            @id @default(cuid())
+  userId         String
+  name           String
+  type           String
+  metadata       String?
+  currentBalance Decimal?          @db.Decimal(18, 2)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  deletedAt      DateTime?
+  transactions   Transaction[]
+  cardRepayments AccountTransfer[] @relation("CardRepayment")
 
   @@index([userId])
   @@index([type])
 }
 
 model Transaction {
-  id              String        @id @default(cuid())
+  id              String          @id @default(cuid())
   userId          String
-  amount          Decimal       @db.Decimal(18, 2)
+  amount          Decimal         @db.Decimal(18, 2)
   date            DateTime
   category        String
   subCategory     String
   paymentSourceId String
+  accountId       String?
+  balanceApplied  Boolean         @default(false)
   type            String
   note            String?
   tags            String?
   billPaid        Boolean?
   reminderDate    DateTime?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
   deletedAt       DateTime?
-  paymentSource   PaymentSource @relation(fields: [paymentSourceId], references: [id])
+  paymentSource   PaymentSource   @relation(fields: [paymentSourceId], references: [id])
+  account         SavingsAccount? @relation(fields: [accountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([userId])
   @@index([date])
   @@index([category])
   @@index([subCategory])
   @@index([paymentSourceId])
+  @@index([accountId])
 }
 
 model Reminder {
@@ -103,19 +109,19 @@ model Reminder {
 }
 
 model MutualFund {
-  id        String    @id @default(cuid())
-  userId    String
-  name      String
-  folio     String?
-  amc       String?
-  amount    Decimal   @db.Decimal(18, 2)
-  startedAt DateTime
-  sipEnabled Boolean  @default(false)
-  sipAmount Decimal?  @db.Decimal(18, 2)
-  sipDate   Int?
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  folio      String?
+  amc        String?
+  amount     Decimal   @db.Decimal(18, 2)
+  startedAt  DateTime
+  sipEnabled Boolean   @default(false)
+  sipAmount  Decimal?  @db.Decimal(18, 2)
+  sipDate    Int?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  deletedAt  DateTime?
 
   @@index([userId])
   @@index([startedAt])
@@ -140,60 +146,71 @@ model FixedDeposit {
 }
 
 model SavingsAccount {
-  id                 String             @id @default(cuid())
-  userId             String
-  bank               String
-  nickname           String?
-  currentBalance     Decimal            @db.Decimal(18, 2)
-  minimumBalance     Decimal            @db.Decimal(18, 2)
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
-  deletedAt          DateTime?
-  outgoingTransfers  AccountTransfer[]  @relation("FromAccount")
-  incomingTransfers  AccountTransfer[]  @relation("ToAccount")
+  id                String            @id @default(cuid())
+  userId            String
+  bank              String
+  nickname          String?
+  currentBalance    Decimal           @db.Decimal(18, 2)
+  minimumBalance    Decimal           @db.Decimal(18, 2)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  deletedAt         DateTime?
+  outgoingTransfers AccountTransfer[] @relation("FromAccount")
+  incomingTransfers AccountTransfer[] @relation("ToAccount")
+  transactions      Transaction[]
 
   @@index([userId])
   @@index([bank])
 }
 
 model AccountTransfer {
-  id              String         @id @default(cuid())
-  userId          String
-  fromAccountId   String
-  toAccountId     String
-  amount          Decimal        @db.Decimal(18, 2)
-  date            DateTime
-  description     String?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  deletedAt       DateTime?
-  fromAccount     SavingsAccount @relation("FromAccount", fields: [fromAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  toAccount       SavingsAccount @relation("ToAccount", fields: [toAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  id                String          @id @default(cuid())
+  userId            String
+  fromAccountId     String
+  toAccountId       String?
+  toPaymentSourceId String?
+  amount            Decimal         @db.Decimal(18, 2)
+  date              DateTime
+  description       String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  deletedAt         DateTime?
+  fromAccount       SavingsAccount  @relation("FromAccount", fields: [fromAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  toAccount         SavingsAccount? @relation("ToAccount", fields: [toAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  toPaymentSource   PaymentSource?  @relation("CardRepayment", fields: [toPaymentSourceId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([userId])
   @@index([date])
   @@index([fromAccountId])
   @@index([toAccountId])
+  @@index([toPaymentSourceId])
 }
 
 model MonthlyPlan {
-  id              String    @id @default(cuid())
-  userId          String
-  month           DateTime
-  pluxeeSalary    Decimal   @db.Decimal(18, 2)
-  savingsSalary   Decimal   @db.Decimal(18, 2)
-  rent            Decimal   @db.Decimal(18, 2)
-  food            Decimal   @db.Decimal(18, 2)
-  medicines       Decimal   @db.Decimal(18, 2)
-  investments     Decimal   @db.Decimal(18, 2)
-  transport       Decimal   @db.Decimal(18, 2)
-  utilities       Decimal   @db.Decimal(18, 2)
-  other           Decimal   @db.Decimal(18, 2)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  deletedAt       DateTime?
+  id            String                @id @default(cuid())
+  userId        String
+  month         DateTime
+  pluxeeSalary  Decimal               @db.Decimal(18, 2)
+  savingsSalary Decimal               @db.Decimal(18, 2)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  deletedAt     DateTime?
+  categories    MonthlyPlanCategory[]
 
   @@unique([userId, month])
   @@index([userId])
   @@index([month])
+}
+
+model MonthlyPlanCategory {
+  id        String      @id @default(cuid())
+  planId    String
+  name      String
+  amount    Decimal     @db.Decimal(18, 2)
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  plan      MonthlyPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, name])
+  @@index([planId])
 }

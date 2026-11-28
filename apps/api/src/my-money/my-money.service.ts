@@ -6,10 +6,11 @@ export class MyMoneyService {
   constructor(private readonly repository: MyMoneyRepository) {}
 
   async overview(userId: string) {
-    const [funds, deposits, accounts] = await Promise.all([
+    const [funds, deposits, accounts, paymentSources] = await Promise.all([
       this.repository.funds(userId),
       this.repository.deposits(userId),
       this.repository.accounts(userId),
+      this.repository.trackedSources(userId),
     ]);
     const fundTotal = funds.reduce((sum, fund) => sum + Number(fund.amount), 0);
     const depositTotal = deposits
@@ -19,6 +20,22 @@ export class MyMoneyService {
       (sum, account) => sum + Number(account.currentBalance),
       0,
     );
+    const paymentSourceAssets = paymentSources.reduce(
+      (sum, source) =>
+        sum +
+        (source.type === 'CREDIT_CARD'
+          ? Math.max(0, -Number(source.currentBalance || 0))
+          : Number(source.currentBalance || 0)),
+      0,
+    );
+    const creditCardDebt = paymentSources
+      .filter((source) => source.type === 'CREDIT_CARD')
+      .reduce(
+        (sum, source) => sum + Math.max(0, Number(source.currentBalance || 0)),
+        0,
+      );
+    const allAssets =
+      fundTotal + depositTotal + savingsTotal + paymentSourceAssets;
     const lowBalanceAlerts = accounts
       .filter(
         (account) =>
@@ -37,11 +54,15 @@ export class MyMoneyService {
         mutualFunds: fundTotal,
         fixedDeposits: depositTotal,
         savings: savingsTotal,
-        allAssets: fundTotal + depositTotal + savingsTotal,
+        paymentSourceAssets,
+        creditCardDebt,
+        allAssets,
+        netWorth: allAssets - creditCardDebt,
       },
       funds,
       deposits,
       accounts,
+      paymentSources,
       lowBalanceAlerts,
     };
   }
@@ -83,9 +104,10 @@ export class MyMoneyService {
     userId: string,
     input: {
       fromAccountId: string;
-      toAccountId: string;
+      toAccountId?: string;
+      toPaymentSourceId?: string;
       amount: number;
-      description?: string;
+      description: string;
     },
   ) {
     if (!Number.isFinite(input.amount) || input.amount <= 0) {
@@ -93,12 +115,12 @@ export class MyMoneyService {
         'Transfer amount must be greater than zero',
       );
     }
-    try {
-      return await this.repository.transfer(userId, input);
-    } catch (error) {
-      throw new BadRequestException(
-        error instanceof Error ? error.message : 'Transfer failed',
-      );
+    if (Boolean(input.toAccountId) === Boolean(input.toPaymentSourceId)) {
+      throw new BadRequestException('Choose exactly one transfer destination');
     }
+    if (!input.description?.trim()) {
+      throw new BadRequestException('Transfer description is required');
+    }
+    return this.repository.transfer(userId, input);
   }
 }

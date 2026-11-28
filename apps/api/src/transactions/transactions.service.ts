@@ -11,6 +11,7 @@ export interface TransactionInput {
   category: string;
   subCategory: string;
   paymentSourceId: string;
+  accountId?: string;
   type: 'DEBIT' | 'CREDIT';
   note?: string;
   tags?: string[];
@@ -43,6 +44,7 @@ export class TransactionsService {
         'Type',
         'Amount',
         'Payment source',
+        'Bank account',
         'Note',
         'Tags',
       ],
@@ -53,6 +55,9 @@ export class TransactionsService {
         transaction.type,
         Number(transaction.amount).toFixed(2),
         transaction.paymentSource.name,
+        transaction.account
+          ? transaction.account.nickname || transaction.account.bank
+          : '',
         transaction.note || '',
         transaction.tags || '',
       ]),
@@ -85,6 +90,7 @@ export class TransactionsService {
       category: existing.category,
       subCategory: existing.subCategory,
       paymentSourceId: existing.paymentSourceId,
+      accountId: existing.accountId || undefined,
       type: existing.type as 'DEBIT' | 'CREDIT',
       note: existing.note || undefined,
       tags: existing.tags ? JSON.parse(existing.tags) : undefined,
@@ -106,7 +112,7 @@ export class TransactionsService {
   }
 
   private async normalize(userId: string, input: TransactionInput) {
-    if (!['INVESTMENTS', 'NEEDS', 'WANTS'].includes(input.category)) {
+    if (!['INCOME', 'INVESTMENTS', 'NEEDS', 'WANTS'].includes(input.category)) {
       throw new BadRequestException('Invalid top-level category');
     }
     if (!['DEBIT', 'CREDIT'].includes(input.type)) {
@@ -122,6 +128,25 @@ export class TransactionsService {
       where: { id: input.paymentSourceId, userId, deletedAt: null },
     });
     if (!source) throw new BadRequestException('Payment source not found');
+    const bankBacked = ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(
+      source.type,
+    );
+    if (bankBacked && !input.accountId) {
+      throw new BadRequestException(
+        'Select the bank account used for this payment source',
+      );
+    }
+    if (input.accountId && !bankBacked) {
+      throw new BadRequestException(
+        'Choose a bank account only for UPI, debit-card, or bank-transfer sources',
+      );
+    }
+    if (bankBacked) {
+      const account = await this.prisma.savingsAccount.findFirst({
+        where: { id: input.accountId, userId, deletedAt: null },
+      });
+      if (!account) throw new BadRequestException('Bank account not found');
+    }
 
     return {
       amount: input.amount,
@@ -129,6 +154,7 @@ export class TransactionsService {
       category: input.category,
       subCategory: input.subCategory.trim(),
       paymentSourceId: input.paymentSourceId,
+      accountId: input.accountId || null,
       type: input.type,
       note: input.note?.trim() || null,
       tags: input.tags?.length ? JSON.stringify(input.tags) : null,

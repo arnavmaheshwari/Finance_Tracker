@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
@@ -9,18 +8,41 @@ export class MonthlyPlanRepository {
   findByMonth(userId: string, month: Date) {
     return this.prisma.monthlyPlan.findFirst({
       where: { userId, month, deletedAt: null },
+      include: { categories: { orderBy: { createdAt: 'asc' } } },
     });
   }
 
-  upsert(userId: string, month: Date, data: Record<string, unknown>) {
-    return this.prisma.monthlyPlan.upsert({
-      where: { userId_month: { userId, month } },
-      create: {
-        ...(data as Prisma.MonthlyPlanUncheckedCreateInput),
-        userId,
-        month,
-      },
-      update: data,
+  async upsert(
+    userId: string,
+    month: Date,
+    data: {
+      pluxeeSalary: number;
+      savingsSalary: number;
+      categories: Array<{ name: string; amount: number }>;
+    },
+  ) {
+    const { categories, ...planData } = data;
+    return this.prisma.$transaction(async (tx) => {
+      const plan = await tx.monthlyPlan.upsert({
+        where: { userId_month: { userId, month } },
+        create: { ...planData, userId, month },
+        update: planData,
+      });
+
+      await tx.monthlyPlanCategory.deleteMany({ where: { planId: plan.id } });
+      if (categories.length) {
+        await tx.monthlyPlanCategory.createMany({
+          data: categories.map((category) => ({
+            ...category,
+            planId: plan.id,
+          })),
+        });
+      }
+
+      return tx.monthlyPlan.findUniqueOrThrow({
+        where: { id: plan.id },
+        include: { categories: { orderBy: { createdAt: 'asc' } } },
+      });
     });
   }
 }

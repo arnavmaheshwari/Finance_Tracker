@@ -22,7 +22,31 @@ type Route =
   | 'settings'
   | 'ai';
 type AuthUser = { id: string; email: string; role: 'ADMIN' | 'USER' };
-type Source = { id: string; name: string; type: string };
+type Source = {
+  id: string;
+  name: string;
+  type: string;
+  currentBalance?: number | string | null;
+};
+type BankAccount = {
+  id: string;
+  bank: string;
+  nickname?: string | null;
+  currentBalance: number | string;
+};
+
+const isBankBackedSource = (source?: Source) =>
+  Boolean(
+    source && ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(source.type),
+  );
+
+const sourceLabel = (source: Source) => {
+  if (isBankBackedSource(source) || source.currentBalance == null) {
+    return source.name;
+  }
+  const balanceType = source.type === 'CREDIT_CARD' ? 'owed' : 'available';
+  return `${source.name} · ${balanceType} ${currency(source.currentBalance)}`;
+};
 
 const NAV: Array<{ id: Route; label: string; icon: string }> = [
   { id: 'dashboard', label: 'Dashboard', icon: '◫' },
@@ -197,6 +221,10 @@ export function App() {
             ↪ <span>Log out</span>
           </button>
         </div>
+        <p>
+          Card repayments reduce both the bank balance and the amount owed; they
+          are not recorded as a second expense.
+        </p>
       </aside>
       {mobileNav && (
         <button
@@ -440,19 +468,29 @@ function ErrorState({ message }: { message: string }) {
 function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
   const [open, setOpen] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [amount, setAmount] = useState('450');
   const [category, setCategory] = useState('NEEDS');
   const [sub, setSub] = useState('Groceries');
   const [source, setSource] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [type, setType] = useState<'DEBIT' | 'CREDIT'>('DEBIT');
   const [error, setError] = useState('');
   useEffect(() => {
-    if (open)
-      api<Source[]>(token, '/api/payment-sources')
-        .then((s) => {
-          setSources(s);
-          setSource(s[0]?.id || '');
+    if (open) {
+      Promise.all([
+        api<Source[]>(token, '/api/payment-sources'),
+        api<{ accounts: BankAccount[] }>(token, '/api/my-money'),
+      ])
+        .then(([sourceRows, money]) => {
+          setSources(sourceRows);
+          setSource(sourceRows[0]?.id || '');
+          setAccounts(money.accounts);
+          setAccountId(money.accounts[0]?.id || '');
+          setError('');
         })
         .catch((e) => setError(e.message));
+    }
   }, [open, token]);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -466,7 +504,11 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
           category,
           subCategory: sub,
           paymentSourceId: source,
-          type: 'DEBIT',
+          ...(accountId &&
+          isBankBackedSource(sources.find((s) => s.id === source))
+            ? { accountId }
+            : {}),
+          type,
           note: 'Quick add',
         }),
       });
@@ -517,14 +559,35 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
                 />
               </label>
               <label>
+                Type
+                <select
+                  value={type}
+                  onChange={(e) => {
+                    const nextType = e.target.value as 'DEBIT' | 'CREDIT';
+                    setType(nextType);
+                    setCategory(nextType === 'CREDIT' ? 'INCOME' : 'NEEDS');
+                  }}
+                >
+                  <option value="DEBIT">Debit — expense / money out</option>
+                  <option value="CREDIT">Credit — income / money in</option>
+                </select>
+              </label>
+              <label>
                 Category
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
+                  disabled={type === 'CREDIT'}
                 >
-                  <option>NEEDS</option>
-                  <option>WANTS</option>
-                  <option>INVESTMENTS</option>
+                  {type === 'CREDIT' ? (
+                    <option value="INCOME">INCOME</option>
+                  ) : (
+                    <>
+                      <option>NEEDS</option>
+                      <option>WANTS</option>
+                      <option>INVESTMENTS</option>
+                    </>
+                  )}
                 </select>
               </label>
               <label>
@@ -539,16 +602,40 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
                 Payment source
                 <select
                   value={source}
-                  onChange={(e) => setSource(e.target.value)}
+                  onChange={(e) => {
+                    setSource(e.target.value);
+                    setAccountId(accounts[0]?.id || '');
+                  }}
                   required
                 >
                   {sources.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name}
+                      {sourceLabel(s)}
                     </option>
                   ))}
                 </select>
               </label>
+              {isBankBackedSource(sources.find((s) => s.id === source)) && (
+                <label>
+                  Bank account
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                    required
+                  >
+                    <option value="">Select bank account</option>
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.nickname || account.bank} ·{' '}
+                        {currency(account.currentBalance)}
+                      </option>
+                    ))}
+                  </select>
+                  {!accounts.length && (
+                    <small>Add a savings account in My Money first.</small>
+                  )}
+                </label>
+              )}
               {error && <div className="error-box">{error}</div>}
               <button
                 className="primary-button wide"
@@ -568,48 +655,43 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
 function MonthlyPlanPage({ token }: { token: string }) {
   const now = new Date();
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const fields = [
-    'pluxeeSalary',
-    'savingsSalary',
-    'rent',
-    'food',
-    'medicines',
-    'investments',
-    'transport',
-    'utilities',
-    'other',
-  ] as const;
-  const [form, setForm] = useState<Record<string, number>>({
+  const [incomePlan, setIncomePlan] = useState({
     pluxeeSalary: 0,
     savingsSalary: 0,
-    rent: 0,
-    food: 0,
-    medicines: 0,
-    investments: 0,
-    transport: 0,
-    utilities: 0,
-    other: 0,
   });
+  const [categories, setCategories] = useState<
+    Array<{ name: string; amount: number }>
+  >([]);
+  const [newCategory, setNewCategory] = useState('');
   const [remaining, setRemaining] = useState<number>();
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
+    setLoading(true);
     void api<any>(token, `/api/monthly-plan?month=${month}`)
       .then((p) => {
-        if (p) {
-          setRemaining(p.remaining);
-          setForm(
-            Object.fromEntries(fields.map((f) => [f, Number(p[f] || 0)])),
-          );
-        }
+        setIncomePlan({
+          pluxeeSalary: Number(p.pluxeeSalary || 0),
+          savingsSalary: Number(p.savingsSalary || 0),
+        });
+        setCategories(
+          (p.categories || []).map((category: any) => ({
+            name: category.name,
+            amount: Number(category.amount || 0),
+          })),
+        );
+        setRemaining(Number(p.remaining || 0));
+        setError('');
       })
-      .catch((e) => setError(e.message));
-  }, [token]);
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [token, month]);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       const p = await api<any>(token, `/api/monthly-plan?month=${month}`, {
         method: 'PUT',
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...incomePlan, categories }),
       });
       setRemaining(p.remaining);
       setError('');
@@ -617,21 +699,28 @@ function MonthlyPlanPage({ token }: { token: string }) {
       setError(e instanceof Error ? e.message : 'Could not save plan');
     }
   };
-  const planned = fields
-    .slice(2)
-    .reduce((sum, f) => sum + (Number(form[f]) || 0), 0);
-  const income = Number(form.pluxeeSalary) + Number(form.savingsSalary);
-  const labels: Record<string, string> = {
-    pluxeeSalary: 'Pluxee salary',
-    savingsSalary: 'Savings salary',
-    rent: 'Rent',
-    food: 'Food',
-    medicines: 'Medicines',
-    investments: 'Investments',
-    transport: 'Transport',
-    utilities: 'Utilities',
-    other: 'Other',
+  const addCategory = () => {
+    const name = newCategory.trim();
+    if (!name) return;
+    if (
+      categories.some(
+        (category) =>
+          category.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      )
+    ) {
+      setError('That budget category already exists.');
+      return;
+    }
+    setCategories([...categories, { name, amount: 0 }]);
+    setNewCategory('');
+    setError('');
   };
+  const planned = categories.reduce(
+    (sum, category) => sum + (Number(category.amount) || 0),
+    0,
+  );
+  const income =
+    Number(incomePlan.pluxeeSalary) + Number(incomePlan.savingsSalary);
   return (
     <>
       <PageHeader
@@ -642,45 +731,133 @@ function MonthlyPlanPage({ token }: { token: string }) {
         })}
       />
       {error && <ErrorState message={error} />}
-      <div className="plan-layout">
-        <section className="panel">
-          <h2>Plan budget</h2>
-          <form className="form-grid plan-form" onSubmit={save}>
-            {fields.map((f) => (
-              <label key={f}>
-                {labels[f]}
+      {loading ? (
+        <div className="loading-inline">
+          <span className="spinner small" />
+          Loading your monthly plan…
+        </div>
+      ) : (
+        <div className="plan-layout">
+          <section className="panel">
+            <h2>Plan budget</h2>
+            <p>
+              Set your expected income and add any budget categories you need.
+            </p>
+            <form className="form-grid plan-form" onSubmit={save}>
+              <label>
+                Pluxee salary
                 <input
                   type="number"
                   min="0"
                   step="0.01"
-                  value={form[f] || 0}
+                  value={incomePlan.pluxeeSalary}
                   onChange={(e) =>
-                    setForm({ ...form, [f]: Number(e.target.value) })
+                    setIncomePlan({
+                      ...incomePlan,
+                      pluxeeSalary: Number(e.target.value),
+                    })
                   }
                 />
               </label>
-            ))}
-            <button className="primary-button wide" type="submit">
-              Save monthly plan
-            </button>
-          </form>
-        </section>
-        <aside className="plan-summary">
-          <p>Monthly income</p>
-          <h2>{currency(income)}</h2>
-          <hr />
-          <p>Planned spending</p>
-          <h3>{currency(planned)}</h3>
-          <p>Remaining</p>
-          <h2
-            className={
-              (remaining ?? income - planned) < 0 ? 'negative' : 'positive'
-            }
-          >
-            {currency(remaining ?? income - planned)}
-          </h2>
-        </aside>
-      </div>
+              <label>
+                Savings salary
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={incomePlan.savingsSalary}
+                  onChange={(e) =>
+                    setIncomePlan({
+                      ...incomePlan,
+                      savingsSalary: Number(e.target.value),
+                    })
+                  }
+                />
+              </label>
+              <div className="form-grid">
+                <label>
+                  New budget category
+                  <input
+                    value={newCategory}
+                    maxLength={80}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    placeholder="e.g. Pet care"
+                  />
+                </label>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={addCategory}
+                  disabled={!newCategory.trim()}
+                >
+                  Add category
+                </button>
+              </div>
+              {categories.length ? (
+                categories.map((category, index) => (
+                  <div className="asset-row" key={`${category.name}-${index}`}>
+                    <label>
+                      {category.name}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={category.amount}
+                        onChange={(e) =>
+                          setCategories(
+                            categories.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? { ...item, amount: Number(e.target.value) }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <button
+                      className="icon-button"
+                      type="button"
+                      aria-label={`Remove ${category.name} category`}
+                      onClick={() =>
+                        setCategories(
+                          categories.filter(
+                            (_, itemIndex) => itemIndex !== index,
+                          ),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <EmptyState
+                  title="No budget categories yet"
+                  detail="Add the categories you want to plan for."
+                />
+              )}
+              <button className="primary-button wide" type="submit">
+                Save monthly plan
+              </button>
+            </form>
+          </section>
+          <aside className="plan-summary">
+            <p>Monthly income</p>
+            <h2>{currency(income)}</h2>
+            <hr />
+            <p>Planned spending</p>
+            <h3>{currency(planned)}</h3>
+            <p>Remaining</p>
+            <h2
+              className={
+                (remaining ?? income - planned) < 0 ? 'negative' : 'positive'
+              }
+            >
+              {currency(remaining ?? income - planned)}
+            </h2>
+          </aside>
+        </div>
+      )}
     </>
   );
 }
@@ -696,6 +873,7 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
   const [editingSource, setEditingSource] = useState<Source | null>(null);
   const [sourceName, setSourceName] = useState('');
   const [sourceType, setSourceType] = useState('BANK_TRANSFER');
+  const [sourceBalance, setSourceBalance] = useState('0');
   const [userOpen, setUserOpen] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
@@ -730,6 +908,7 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
     setEditingSource(source || null);
     setSourceName(source?.name || '');
     setSourceType(source?.type || 'BANK_TRANSFER');
+    setSourceBalance(String(source?.currentBalance ?? 0));
     setSourceOpen(true);
   };
   const saveSource = async (e: React.FormEvent) => {
@@ -742,7 +921,17 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
           : '/api/payment-sources',
         {
           method: editingSource ? 'PATCH' : 'POST',
-          body: JSON.stringify({ name: sourceName, type: sourceType }),
+          body: JSON.stringify({
+            name: sourceName,
+            type: sourceType,
+            ...(!isBankBackedSource({
+              id: editingSource?.id || '',
+              name: sourceName,
+              type: sourceType,
+            })
+              ? { currentBalance: Number(sourceBalance) }
+              : {}),
+          }),
         },
       );
       setSourceOpen(false);
@@ -866,7 +1055,11 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
               <div className="asset-row" key={s.id}>
                 <div>
                   <strong>{s.name}</strong>
-                  <p>{s.type}</p>
+                  <p>
+                    {s.type}
+                    {s.currentBalance != null &&
+                      ` · ${s.type === 'CREDIT_CARD' ? 'Owed' : 'Available'} ${currency(s.currentBalance)}`}
+                  </p>
                 </div>
                 <button
                   className="secondary-button"
@@ -978,6 +1171,25 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
                   ))}
                 </select>
               </label>
+              {!isBankBackedSource({
+                id: editingSource?.id || '',
+                name: sourceName,
+                type: sourceType,
+              }) && (
+                <label>
+                  {sourceType === 'CREDIT_CARD'
+                    ? 'Current amount owed (₹)'
+                    : 'Current balance (₹)'}
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={sourceBalance}
+                    onChange={(e) => setSourceBalance(e.target.value)}
+                    required
+                  />
+                </label>
+              )}
               <button className="primary-button wide" type="submit">
                 Save source
               </button>
@@ -1041,13 +1253,24 @@ function AIPage({ token }: { token: string }) {
   const [text, setText] = useState('');
   const [proposal, setProposal] = useState<any>();
   const [sources, setSources] = useState<Source[]>([]);
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
+  const [sourceId, setSourceId] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<any>();
   useEffect(() => {
-    api<Source[]>(token, '/api/payment-sources')
-      .then(setSources)
-      .catch(() => setSources([]));
+    Promise.all([
+      api<Source[]>(token, '/api/payment-sources'),
+      api<{ accounts: BankAccount[] }>(token, '/api/my-money'),
+    ])
+      .then(([sourceRows, money]) => {
+        setSources(sourceRows);
+        setAccounts(money.accounts);
+        setSourceId(sourceRows[0]?.id || '');
+        setAccountId(money.accounts[0]?.id || '');
+      })
+      .catch((e) => setMessage(e.message));
     api<any>(token, '/api/ai/status')
       .then(setStatus)
       .catch(() => setStatus({ available: false }));
@@ -1061,7 +1284,17 @@ function AIPage({ token }: { token: string }) {
         method: 'POST',
         body: JSON.stringify({ text }),
       });
-      setProposal(data.proposal);
+      const nextProposal = {
+        ...data.proposal,
+        type: data.proposal.type || 'DEBIT',
+      };
+      setProposal(nextProposal);
+      const suggestedSource = sources.find(
+        (source) =>
+          source.name.toLowerCase() ===
+          String(nextProposal.sourceName || '').toLowerCase(),
+      );
+      if (suggestedSource) setSourceId(suggestedSource.id);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'AI proposal unavailable');
     } finally {
@@ -1069,14 +1302,13 @@ function AIPage({ token }: { token: string }) {
     }
   };
   const confirm = async () => {
-    const source =
-      sources.find(
-        (s) =>
-          s.name.toLowerCase() ===
-          String(proposal.sourceName || '').toLowerCase(),
-      ) || sources[0];
+    const source = sources.find((s) => s.id === sourceId);
     if (!source) {
       setMessage('Create a payment source before confirming.');
+      return;
+    }
+    if (isBankBackedSource(source) && !accountId) {
+      setMessage('Select a bank account for this payment source.');
       return;
     }
     try {
@@ -1085,9 +1317,13 @@ function AIPage({ token }: { token: string }) {
         body: JSON.stringify({
           amount: proposal.amount,
           date: proposal.date || new Date().toISOString(),
-          category: proposal.category || 'NEEDS',
+          category:
+            proposal.type === 'CREDIT'
+              ? 'INCOME'
+              : proposal.category || 'NEEDS',
           subCategory: proposal.subCategory || 'Other',
           paymentSourceId: source.id,
+          ...(isBankBackedSource(source) ? { accountId } : {}),
           type: proposal.type || 'DEBIT',
           note: proposal.note || text,
         }),
@@ -1116,14 +1352,14 @@ function AIPage({ token }: { token: string }) {
           </div>
           <div className="chat-empty">
             <div className="ai-orb">✦</div>
-            <h2>What did you spend?</h2>
-            <p>Describe it naturally, then review before saving.</p>
+            <h2>What happened?</h2>
+            <p>Describe income or spending, then review before saving.</p>
           </div>
           <form className="chat-form" onSubmit={propose}>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Spent ₹450 on groceries yesterday via UPI"
+              placeholder="Received ₹50,000 salary into HDFC, or spent ₹450 via UPI"
               rows={3}
             />
             <button
@@ -1155,7 +1391,11 @@ function AIPage({ token }: { token: string }) {
                 </div>
                 <div>
                   <dt>Type</dt>
-                  <dd>{proposal.type}</dd>
+                  <dd>
+                    {proposal.type === 'CREDIT'
+                      ? 'Credit — income'
+                      : 'Debit — expense'}
+                  </dd>
                 </div>
                 <div>
                   <dt>Date</dt>
@@ -1166,6 +1406,58 @@ function AIPage({ token }: { token: string }) {
                   </dd>
                 </div>
               </dl>
+              <label>
+                Transaction type
+                <select
+                  value={proposal.type || 'DEBIT'}
+                  onChange={(e) => {
+                    const type = e.target.value as 'DEBIT' | 'CREDIT';
+                    setProposal({
+                      ...proposal,
+                      type,
+                      category: type === 'CREDIT' ? 'INCOME' : 'NEEDS',
+                    });
+                  }}
+                >
+                  <option value="DEBIT">Debit — expense / money out</option>
+                  <option value="CREDIT">Credit — income / money in</option>
+                </select>
+              </label>
+              <label>
+                Payment source
+                <select
+                  value={sourceId}
+                  onChange={(e) => {
+                    setSourceId(e.target.value);
+                    setAccountId(accounts[0]?.id || '');
+                  }}
+                >
+                  <option value="">Select source</option>
+                  {sources.map((source) => (
+                    <option key={source.id} value={source.id}>
+                      {sourceLabel(source)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {isBankBackedSource(
+                sources.find((source) => source.id === sourceId),
+              ) && (
+                <label>
+                  Bank account
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                  >
+                    <option value="">Select bank account</option>
+                    {accounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.nickname || account.bank}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button className="primary-button wide" onClick={confirm}>
                 Confirm and save
               </button>
@@ -1391,6 +1683,7 @@ function TransactionsPage({ token }: { token: string }) {
   const [search, setSearch] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
+  const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [bulkRows, setBulkRows] = useState<any[]>([]);
   const [paste, setPaste] = useState('');
   const refresh = () => {
@@ -1406,10 +1699,17 @@ function TransactionsPage({ token }: { token: string }) {
     return () => window.removeEventListener('ft-refresh', refresh);
   }, [token]);
   useEffect(() => {
-    if (bulkOpen)
-      api<Source[]>(token, '/api/payment-sources')
-        .then(setSources)
+    if (bulkOpen) {
+      Promise.all([
+        api<Source[]>(token, '/api/payment-sources'),
+        api<{ accounts: BankAccount[] }>(token, '/api/my-money'),
+      ])
+        .then(([sourceRows, money]) => {
+          setSources(sourceRows);
+          setAccounts(money.accounts);
+        })
         .catch((e) => setError(e.message));
+    }
   }, [bulkOpen, token]);
   const filtered = rows.filter((r) =>
     `${r.note || ''} ${r.subCategory} ${r.category} ${r.paymentSource?.name || ''}`
@@ -1445,28 +1745,36 @@ function TransactionsPage({ token }: { token: string }) {
     const data = header ? lines.slice(1) : lines;
     return data.map((line) => {
       const c = split(line);
-      if (!header)
+      if (!header) {
+        const type = (c[3] || 'DEBIT').toUpperCase();
         return {
           date: c[0] || new Date().toISOString().slice(0, 10),
-          category: c[1] || 'NEEDS',
+          category: type === 'CREDIT' ? 'INCOME' : c[1] || 'NEEDS',
           subCategory: c[2] || '',
-          type: (c[3] || 'DEBIT').toUpperCase(),
+          type,
           amount: c[4] || '',
           source: c[5] || '',
           note: c[6] || '',
+          account: c[7] || '',
         };
+      }
       const get = (names: string[]) => {
         const i = names.map((n) => first.indexOf(n)).find((v) => v >= 0);
         return i == null ? '' : c[i] || '';
       };
+      const type = (get(['type']) || 'DEBIT').toUpperCase();
       return {
         date: get(['date']) || new Date().toISOString().slice(0, 10),
-        category: (get(['category']) || 'NEEDS').toUpperCase(),
+        category:
+          type === 'CREDIT'
+            ? 'INCOME'
+            : (get(['category']) || 'NEEDS').toUpperCase(),
         subCategory: get(['sub-category', 'subcategory', 'description']),
-        type: (get(['type']) || 'DEBIT').toUpperCase(),
+        type,
         amount: get(['amount']),
         source: get(['payment source', 'source', 'paymentsource']),
         note: get(['note']),
+        account: get(['bank account', 'account']),
       };
     });
   };
@@ -1478,6 +1786,13 @@ function TransactionsPage({ token }: { token: string }) {
           (s) =>
             s.id === r.source ||
             s.name.toLowerCase() === String(r.source || '').toLowerCase(),
+        )?.id || '',
+      accountId:
+        accounts.find(
+          (account) =>
+            account.id === r.account ||
+            (account.nickname || account.bank).toLowerCase() ===
+              String(r.account || '').toLowerCase(),
         )?.id || '',
     }));
   const loadPaste = () => setBulkRows(normalizeSourceNames(parseCsv(paste)));
@@ -1499,6 +1814,9 @@ function TransactionsPage({ token }: { token: string }) {
           type: r.type,
           amount: Number(r.amount),
           paymentSourceId: source?.id || '',
+          ...(isBankBackedSource(source)
+            ? { accountId: r.accountId || '' }
+            : {}),
           note: r.note || undefined,
           tags: [],
         };
@@ -1510,10 +1828,16 @@ function TransactionsPage({ token }: { token: string }) {
             !r.subCategory ||
             !r.paymentSourceId ||
             !Number.isFinite(r.amount) ||
-            r.amount <= 0,
+            r.amount <= 0 ||
+            (isBankBackedSource(
+              sources.find((source) => source.id === r.paymentSourceId),
+            ) &&
+              !r.accountId),
         )
       )
-        throw new Error('Complete every row and choose a valid payment source');
+        throw new Error(
+          'Complete every row, choose a valid source, and select a bank account for UPI/debit-card rows',
+        );
       await api(token, '/api/transactions/bulk', {
         method: 'POST',
         body: JSON.stringify({ transactions }),
@@ -1532,13 +1856,16 @@ function TransactionsPage({ token }: { token: string }) {
         title="Transactions"
         subtitle={`${rows.length} recorded transactions`}
         action={
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => setBulkOpen(true)}
-          >
-            ＋ <span>Bulk entry</span>
-          </button>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <QuickAdd token={token} onAdded={refresh} />
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setBulkOpen(true)}
+            >
+              ＋ <span>Bulk entry</span>
+            </button>
+          </div>
         }
       />
       <section className="panel table-panel">
@@ -1575,7 +1902,8 @@ function TransactionsPage({ token }: { token: string }) {
                   <th>Date</th>
                   <th>Description</th>
                   <th>Category</th>
-                  <th>Source</th>
+                  <th>Type</th>
+                  <th>Payment source / account</th>
                   <th className="right">Amount</th>
                 </tr>
               </thead>
@@ -1590,7 +1918,16 @@ function TransactionsPage({ token }: { token: string }) {
                     <td>
                       <span className="tag">{r.category}</span>
                     </td>
-                    <td>{r.paymentSource?.name || '—'}</td>
+                    <td>
+                      {r.type === 'CREDIT'
+                        ? 'Credit · income'
+                        : 'Debit · expense'}
+                    </td>
+                    <td>
+                      {r.paymentSource?.name || '—'}
+                      {r.account &&
+                        ` · ${r.account.nickname || r.account.bank}`}
+                    </td>
                     <td
                       className={`right amount ${r.type === 'CREDIT' ? 'credit' : 'debit'}`}
                     >
@@ -1632,15 +1969,20 @@ function TransactionsPage({ token }: { token: string }) {
                   rows={5}
                   value={paste}
                   onChange={(e) => setPaste(e.target.value)}
-                  placeholder="Date,Category,Sub-category,Type,Amount,Payment source,Note"
+                  placeholder="Date,Category,Sub-category,Type,Amount,Payment source,Note,Bank account"
                 />
               </label>
+              <p>
+                Use DEBIT for an expense and CREDIT for income. Loading creates
+                editable rows only; nothing is saved until you add the
+                transactions.
+              </p>
               <button
                 className="secondary-button"
                 type="button"
                 onClick={loadPaste}
               >
-                Load paste into grid
+                Preview pasted transactions
               </button>
               {bulkRows.length > 0 && (
                 <div className="table-wrap">
@@ -1653,6 +1995,7 @@ function TransactionsPage({ token }: { token: string }) {
                         <th>Type</th>
                         <th>Amount</th>
                         <th>Source</th>
+                        <th>Bank account</th>
                         <th>Note</th>
                       </tr>
                     </thead>
@@ -1687,9 +2030,15 @@ function TransactionsPage({ token }: { token: string }) {
                                 )
                               }
                             >
-                              <option>NEEDS</option>
-                              <option>WANTS</option>
-                              <option>INVESTMENTS</option>
+                              {r.type === 'CREDIT' ? (
+                                <option value="INCOME">INCOME</option>
+                              ) : (
+                                <>
+                                  <option>NEEDS</option>
+                                  <option>WANTS</option>
+                                  <option>INVESTMENTS</option>
+                                </>
+                              )}
                             </select>
                           </td>
                           <td>
@@ -1713,14 +2062,23 @@ function TransactionsPage({ token }: { token: string }) {
                                 setBulkRows((v) =>
                                   v.map((x, j) =>
                                     j === i
-                                      ? { ...x, type: e.target.value }
+                                      ? {
+                                          ...x,
+                                          type: e.target.value,
+                                          category:
+                                            e.target.value === 'CREDIT'
+                                              ? 'INCOME'
+                                              : x.category === 'INCOME'
+                                                ? 'NEEDS'
+                                                : x.category,
+                                        }
                                       : x,
                                   ),
                                 )
                               }
                             >
-                              <option>DEBIT</option>
-                              <option>CREDIT</option>
+                              <option value="DEBIT">Debit — expense</option>
+                              <option value="CREDIT">Credit — income</option>
                             </select>
                           </td>
                           <td>
@@ -1745,7 +2103,11 @@ function TransactionsPage({ token }: { token: string }) {
                                 setBulkRows((v) =>
                                   v.map((x, j) =>
                                     j === i
-                                      ? { ...x, source: e.target.value }
+                                      ? {
+                                          ...x,
+                                          source: e.target.value,
+                                          accountId: '',
+                                        }
                                       : x,
                                   ),
                                 )
@@ -1754,10 +2116,38 @@ function TransactionsPage({ token }: { token: string }) {
                               <option value="">Select</option>
                               {sources.map((s) => (
                                 <option key={s.id} value={s.id}>
-                                  {s.name}
+                                  {sourceLabel(s)}
                                 </option>
                               ))}
                             </select>
+                          </td>
+                          <td>
+                            {isBankBackedSource(
+                              sources.find((s) => s.id === r.source),
+                            ) ? (
+                              <select
+                                value={r.accountId || ''}
+                                onChange={(e) =>
+                                  setBulkRows((v) =>
+                                    v.map((x, j) =>
+                                      j === i
+                                        ? { ...x, accountId: e.target.value }
+                                        : x,
+                                    ),
+                                  )
+                                }
+                                required
+                              >
+                                <option value="">Select bank</option>
+                                {accounts.map((account) => (
+                                  <option key={account.id} value={account.id}>
+                                    {account.nickname || account.bank}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              '—'
+                            )}
                           </td>
                           <td>
                             <input
@@ -2062,11 +2452,14 @@ function MyMoneyPage({ token }: { token: string }) {
   const submitTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const [destinationType, destinationId] = (transfer.to || '').split(':');
       await api(token, '/api/my-money/transfers', {
         method: 'POST',
         body: JSON.stringify({
           fromAccountId: transfer.from,
-          toAccountId: transfer.to,
+          ...(destinationType === 'card'
+            ? { toPaymentSourceId: destinationId }
+            : { toAccountId: destinationId }),
           amount: Number(transfer.amount),
           description: transfer.description || undefined,
         }),
@@ -2128,9 +2521,19 @@ function MyMoneyPage({ token }: { token: string }) {
               tone="green"
             />
             <Stat
-              label="All assets"
-              value={currency(data.totals.allAssets)}
+              label="Cash & Pluxee"
+              value={currency(data.totals.paymentSourceAssets)}
               tone="amber"
+            />
+            <Stat
+              label="Credit card debt"
+              value={currency(data.totals.creditCardDebt)}
+              tone="amber"
+            />
+            <Stat
+              label="Net assets"
+              value={currency(data.totals.netWorth)}
+              tone="green"
             />
           </div>
           <div className="asset-grid">
@@ -2150,6 +2553,29 @@ function MyMoneyPage({ token }: { token: string }) {
                 <EmptyState
                   title="No accounts"
                   detail="Add a savings account to track balances."
+                />
+              )}
+            </section>
+            <section className="panel">
+              <h2>Cash, Pluxee & credit cards</h2>
+              {data.paymentSources.length ? (
+                data.paymentSources.map((source: Source) => (
+                  <div className="asset-row" key={source.id}>
+                    <div>
+                      <strong>{source.name}</strong>
+                      <p>
+                        {source.type === 'CREDIT_CARD'
+                          ? 'Amount owed'
+                          : 'Available balance'}
+                      </p>
+                    </div>
+                    <b>{currency(source.currentBalance)}</b>
+                  </div>
+                ))
+              ) : (
+                <EmptyState
+                  title="No tracked payment balances"
+                  detail="Set current balances for Pluxee, cash, or credit-card sources in Settings / Users."
                 />
               )}
             </section>
@@ -2201,7 +2627,7 @@ function MyMoneyPage({ token }: { token: string }) {
         <div className="modal-backdrop">
           <section className="modal">
             <div className="modal-header">
-              <h2>Transfer between accounts</h2>
+              <h2>Transfer or repay card</h2>
               <button
                 className="icon-button"
                 type="button"
@@ -2229,7 +2655,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 </select>
               </label>
               <label>
-                To
+                To account or credit card
                 <select
                   value={transfer.to || ''}
                   onChange={(e) =>
@@ -2239,10 +2665,18 @@ function MyMoneyPage({ token }: { token: string }) {
                 >
                   <option value="">Select account</option>
                   {data?.accounts.map((a: any) => (
-                    <option key={a.id} value={a.id}>
+                    <option key={a.id} value={`account:${a.id}`}>
                       {a.nickname || a.bank} · {currency(a.currentBalance)}
                     </option>
                   ))}
+                  {data?.paymentSources
+                    .filter((source: Source) => source.type === 'CREDIT_CARD')
+                    .map((source: Source) => (
+                      <option key={source.id} value={`card:${source.id}`}>
+                        Repay {source.name} · owed{' '}
+                        {currency(source.currentBalance)}
+                      </option>
+                    ))}
                 </select>
               </label>
               <label>
@@ -2265,6 +2699,7 @@ function MyMoneyPage({ token }: { token: string }) {
                   onChange={(e) =>
                     setTransfer({ ...transfer, description: e.target.value })
                   }
+                  required
                 />
               </label>
               <button
@@ -2273,7 +2708,7 @@ function MyMoneyPage({ token }: { token: string }) {
                 disabled={
                   !transfer.from ||
                   !transfer.to ||
-                  transfer.from === transfer.to
+                  transfer.to === `account:${transfer.from}`
                 }
               >
                 Complete transfer

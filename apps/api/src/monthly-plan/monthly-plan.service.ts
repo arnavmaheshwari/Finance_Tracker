@@ -1,17 +1,15 @@
-import { Injectable } from '@nestjs/common';
-import { MonthlyPlan } from '@prisma/client';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { MonthlyPlanRepository } from './monthly-plan.repository';
+
+export interface MonthlyPlanCategoryInput {
+  name: string;
+  amount: number;
+}
 
 export interface MonthlyPlanInput {
   pluxeeSalary: number;
   savingsSalary: number;
-  rent: number;
-  food: number;
-  medicines: number;
-  investments: number;
-  transport: number;
-  utilities: number;
-  other: number;
+  categories: MonthlyPlanCategoryInput[];
 }
 
 @Injectable()
@@ -21,7 +19,9 @@ export class MonthlyPlanService {
   async get(userId: string, monthValue?: string) {
     const month = this.monthStart(monthValue);
     const plan = await this.repository.findByMonth(userId, month);
-    return this.withRemaining(plan);
+    return this.withRemaining(
+      plan ?? { month, pluxeeSalary: 0, savingsSalary: 0, categories: [] },
+    );
   }
 
   async save(
@@ -30,40 +30,88 @@ export class MonthlyPlanService {
     input: MonthlyPlanInput,
   ) {
     const month = this.monthStart(monthValue);
-    const plan = await this.repository.upsert(userId, month, { ...input });
+    const normalized = this.normalize(input);
+    const plan = await this.repository.upsert(userId, month, normalized);
     return this.withRemaining(plan);
   }
 
   remaining(input: {
     pluxeeSalary: number | string | { toString(): string };
     savingsSalary: number | string | { toString(): string };
-    rent: number | string | { toString(): string };
-    food: number | string | { toString(): string };
-    medicines: number | string | { toString(): string };
-    investments: number | string | { toString(): string };
-    transport: number | string | { toString(): string };
-    utilities: number | string | { toString(): string };
-    other: number | string | { toString(): string };
+    categories: Array<{
+      amount: number | string | { toString(): string };
+    }>;
   }) {
     const income = Number(input.pluxeeSalary) + Number(input.savingsSalary);
-    const planned =
-      Number(input.rent) +
-      Number(input.food) +
-      Number(input.medicines) +
-      Number(input.investments) +
-      Number(input.transport) +
-      Number(input.utilities) +
-      Number(input.other);
+    const planned = input.categories.reduce(
+      (sum, category) => sum + Number(category.amount),
+      0,
+    );
     return income - planned;
   }
 
-  private withRemaining(plan: MonthlyPlan | null) {
-    if (!plan) return null;
+  private withRemaining<
+    T extends {
+      pluxeeSalary: number | string | { toString(): string };
+      savingsSalary: number | string | { toString(): string };
+      categories: Array<{
+        amount: number | string | { toString(): string };
+      }>;
+    },
+  >(plan: T) {
     return { ...plan, remaining: this.remaining(plan) };
   }
 
+  private normalize(input: MonthlyPlanInput): MonthlyPlanInput {
+    for (const [label, amount] of [
+      ['Pluxee salary', input.pluxeeSalary],
+      ['Savings salary', input.savingsSalary],
+    ] as const) {
+      if (!Number.isFinite(amount) || amount < 0) {
+        throw new BadRequestException(`${label} must be zero or more`);
+      }
+    }
+
+    if (!Array.isArray(input.categories) || input.categories.length > 100) {
+      throw new BadRequestException(
+        'Provide no more than 100 budget categories',
+      );
+    }
+
+    const names = new Set<string>();
+    const categories = input.categories.map((category) => {
+      const name =
+        typeof category?.name === 'string' ? category.name.trim() : '';
+      if (!name || name.length > 80) {
+        throw new BadRequestException(
+          'Category names must contain 1 to 80 characters',
+        );
+      }
+      const key = name.toLocaleLowerCase();
+      if (names.has(key)) {
+        throw new BadRequestException('Budget category names must be unique');
+      }
+      names.add(key);
+      if (!Number.isFinite(category.amount) || category.amount < 0) {
+        throw new BadRequestException(
+          `Amount for ${name} must be zero or more`,
+        );
+      }
+      return { name, amount: category.amount };
+    });
+
+    return {
+      pluxeeSalary: input.pluxeeSalary,
+      savingsSalary: input.savingsSalary,
+      categories,
+    };
+  }
+
   private monthStart(monthValue?: string) {
-    if (monthValue && /^\d{4}-\d{2}$/.test(monthValue)) {
+    if (monthValue) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthValue)) {
+        throw new BadRequestException('Month must use YYYY-MM format');
+      }
       return new Date(`${monthValue}-01T00:00:00.000Z`);
     }
     const now = new Date();

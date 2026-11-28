@@ -42,9 +42,10 @@ export class MyMoneyController {
     @Body()
     body: {
       fromAccountId: string;
-      toAccountId: string;
+      toAccountId?: string;
+      toPaymentSourceId?: string;
       amount: number;
-      description?: string;
+      description: string;
     },
   ) {
     return this.service.transfer(req.user.sub, body);
