@@ -7,6 +7,7 @@ import { PaymentSourcesModule } from './payment-sources/payment-sources.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { RemindersModule } from './reminders/reminders.module';
+import { MyMoneyModule } from './my-money/my-money.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { RemindersModule } from './reminders/reminders.module';
     TransactionsModule,
     DashboardModule,
     RemindersModule,
+    MyMoneyModule,
   ],
   providers: [PrismaService],
 })

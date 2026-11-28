@@ -101,3 +101,77 @@ model Reminder {
   @@index([date])
   @@index([nextOccurrence])
 }
+
+model MutualFund {
+  id        String    @id @default(cuid())
+  userId    String
+  name      String
+  folio     String?
+  amc       String?
+  amount    Decimal   @db.Decimal(18, 2)
+  startedAt DateTime
+  sipEnabled Boolean  @default(false)
+  sipAmount Decimal?  @db.Decimal(18, 2)
+  sipDate   Int?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([userId])
+  @@index([startedAt])
+}
+
+model FixedDeposit {
+  id             String    @id @default(cuid())
+  userId         String
+  bank           String
+  principal      Decimal   @db.Decimal(18, 2)
+  interestRate   Decimal   @db.Decimal(8, 4)
+  startDate      DateTime
+  maturityDate   DateTime
+  maturityAmount Decimal   @db.Decimal(18, 2)
+  closed         Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  @@index([userId])
+  @@index([maturityDate])
+}
+
+model SavingsAccount {
+  id                 String             @id @default(cuid())
+  userId             String
+  bank               String
+  nickname           String?
+  currentBalance     Decimal            @db.Decimal(18, 2)
+  minimumBalance     Decimal            @db.Decimal(18, 2)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  deletedAt          DateTime?
+  outgoingTransfers  AccountTransfer[]  @relation("FromAccount")
+  incomingTransfers  AccountTransfer[]  @relation("ToAccount")
+
+  @@index([userId])
+  @@index([bank])
+}
+
+model AccountTransfer {
+  id              String         @id @default(cuid())
+  userId          String
+  fromAccountId   String
+  toAccountId     String
+  amount          Decimal        @db.Decimal(18, 2)
+  date            DateTime
+  description     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
+  fromAccount     SavingsAccount @relation("FromAccount", fields: [fromAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  toAccount       SavingsAccount @relation("ToAccount", fields: [toAccountId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([date])
+  @@index([fromAccountId])
+  @@index([toAccountId])
+}

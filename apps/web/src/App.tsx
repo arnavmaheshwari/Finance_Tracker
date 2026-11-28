@@ -34,6 +34,7 @@ export function App() {
     spendTrend: Array<{ date: string; value: number }>;
   }>();
   const [reminderCount, setReminderCount] = useState(0);
+  const [assetTotal, setAssetTotal] = useState(0);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -59,6 +60,13 @@ export function App() {
     })
       .then((response) => response.json())
       .then((rows) => setReminderCount(Array.isArray(rows) ? rows.length : 0));
+    fetch('/api/my-money', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then((overview) =>
+        setAssetTotal(Number(overview?.totals?.allAssets || 0)),
+      );
   }, [accessToken]);
 
   const submit = async (event: React.FormEvent) => {
@@ -184,6 +192,9 @@ export function App() {
             </p>
             <p className="mt-1 text-sm text-amber-300">
               {reminderCount} due reminder(s)
+            </p>
+            <p className="mt-1 text-sm text-emerald-300">
+              Assets: INR {assetTotal.toFixed(2)}
             </p>
             {dashboard ? (
               <div className="mt-6 grid gap-4 md:grid-cols-2">
