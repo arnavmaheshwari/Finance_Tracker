@@ -6,3 +6,37 @@ datasource db {
   provider = "sqlserver"
   url      = env("DATABASE_URL")
 }
+
+model User {
+  id                    String          @id @default(cuid())
+  name                  String
+  email                 String          @unique
+  passwordHash          String
+  role                  String          @default("USER")
+  mustChangePassword    Boolean         @default(false)
+  isActive              Boolean         @default(true)
+  lastLoginAt           DateTime?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+  deletedAt             DateTime?
+  refreshSessions       RefreshSession[]
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model RefreshSession {
+  id            String    @id @default(cuid())
+  userId        String
+  tokenHash     String    @unique
+  rememberMe    Boolean   @default(false)
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+  user          User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([expiresAt])
+}
