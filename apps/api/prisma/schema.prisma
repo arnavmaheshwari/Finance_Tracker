@@ -80,3 +80,24 @@ model Transaction {
   @@index([subCategory])
   @@index([paymentSourceId])
 }
+
+model Reminder {
+  id             String    @id @default(cuid())
+  userId         String
+  title          String
+  amount         Decimal?  @db.Decimal(18, 2)
+  date           DateTime
+  time           String?
+  recurrence     String    @default("NONE")
+  notes          String?
+  snoozedUntil   DateTime?
+  completedAt    DateTime?
+  nextOccurrence DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  @@index([userId])
+  @@index([date])
+  @@index([nextOccurrence])
+}

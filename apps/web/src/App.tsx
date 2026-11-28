@@ -33,6 +33,7 @@ export function App() {
     sourceBreakdown: Array<{ name: string; value: number }>;
     spendTrend: Array<{ date: string; value: number }>;
   }>();
+  const [reminderCount, setReminderCount] = useState(0);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -53,6 +54,11 @@ export function App() {
     })
       .then((response) => response.json())
       .then(setDashboard);
+    fetch('/api/reminders/due', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then((rows) => setReminderCount(Array.isArray(rows) ? rows.length : 0));
   }, [accessToken]);
 
   const submit = async (event: React.FormEvent) => {
@@ -175,6 +181,9 @@ export function App() {
             </button>
             <p className="mt-3 text-sm text-slate-400">
               {transactionCount} transaction(s) in history
+            </p>
+            <p className="mt-1 text-sm text-amber-300">
+              {reminderCount} due reminder(s)
             </p>
             {dashboard ? (
               <div className="mt-6 grid gap-4 md:grid-cols-2">
