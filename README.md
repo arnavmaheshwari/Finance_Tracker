@@ -75,25 +75,57 @@ database, `prisma migrate dev` creates and applies migrations.
 
 ### Development seed
 
-The DEV-only seed creates an idempotent development admin and default payment
-sources. It does not run in production.
+The DEV-only seed creates an administrator only when the database has no
+administrator. If one already exists, it reuses that account without changing
+its identity or password. It ensures the default payment sources exist for that
+administrator. It does not create sample transactions, reminders, or
+investments, and does not run in production.
 
 ```powershell
 $env:NODE_ENV='development'
 corepack pnpm --dir apps/api prisma:seed
 ```
 
-Development login:
+On a fresh database, the development login is:
 
 ```text
 Email: dev@finance-tracker.local
 Password: DevAdmin123!
 ```
 
-Change this password immediately. The seed user also uses a stronger password
-policy of at least 12 characters with uppercase, lowercase, and numeric characters.
+Change this password immediately. The required password policy is at least 12
+characters with uppercase, lowercase, and numeric characters. If you have
+already replaced the development login, sign in with your own email and
+password; rerunning the seed will not recreate the old development account.
 
-To remove seed data, delete the seed records directly or reset the local database.
+The development login is the only administrator until you replace it. Do not
+delete or deactivate it before creating and verifying another administrator.
+Default payment sources can be edited in **Settings / Users**. The seed does not
+contain real financial data.
+
+## First sign-in and feature tour
+
+If the database still has the development admin, use the development login
+above. If you have replaced that identity, use your updated email instead. Do
+not use **First-run setup** again once an admin exists. After signing in:
+
+1. Open **Settings / Users** and change the development password. Never share
+   your real password in chat.
+2. Visit **Dashboard** for this month's totals and charts.
+3. Use **Transactions** to record, filter, search, or export income and
+   expenses. Edit the generic payment sources in **Settings / Users** or add
+   more before recording transactions.
+4. Use **Reminders** for recurring bills and one-time transaction reminders.
+5. Use **My Money** for savings accounts, fixed deposits, mutual-fund details,
+   and transfers between your accounts.
+6. Use **Monthly Plan** to enter salary timing and planned monthly expenses.
+7. **AI Assistant** is optional and requires Ollama running locally at
+   `127.0.0.1:11434`.
+
+The development seed contains six generic payment sources. It creates no
+transactions or reminders, and no investments or transfers. Keep the
+development admin until your own administrator account is ready; then remove
+any development-only records you do not want.
 
 ## Environment variables
 
@@ -112,9 +144,15 @@ To remove seed data, delete the seed records directly or reset the local databas
 
 ## Run the app
 
-For the simplest desktop use, run `start-finance-tracker.bat` or
-`start-finance-tracker.ps1` from the repository root. The launcher starts the API
-and web app in a PowerShell window and opens `http://localhost:5173/`.
+For desktop use, double-click `start-finance-tracker.bat`. It starts the API and
+web app in one PowerShell window and opens `http://localhost:5173/` once the web
+app responds. Leave that window open while using the app; close it (or press
+Ctrl+C) to stop the local servers. You do not need to open VS Code.
+
+After a Windows restart, double-click the `.bat` again. This requires Node.js
+and Corepack, the repository's dependencies and `.env`, and SQL Server to be
+installed and running. For automatic start at sign-in, use the Task Scheduler
+option below.
 
 To start automatically after Windows sign-in:
 
@@ -123,6 +161,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-windows-startup.
 ```
 
 This creates a hidden Windows Task Scheduler entry named `Finance Tracker`.
+The app's server window may still need to remain open while you use the app.
 To remove it:
 
 ```powershell
@@ -253,8 +292,9 @@ Authenticated transaction exports are available at
 ## Database reset
 
 For local development, reset from the API package with
-`pnpm prisma migrate reset`, then optionally run
-`pnpm prisma:seed`. Never run the seed in production.
+`corepack pnpm --dir apps/api exec prisma migrate reset --schema prisma/schema.prisma`,
+then optionally run `corepack pnpm --dir apps/api prisma:seed`. Never run the
+seed in production.
 
 Run `pnpm licenses list --long` to audit installed package license metadata before
 new releases.
