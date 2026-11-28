@@ -1,4 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+interface PaymentSource {
+  id: string;
+  name: string;
+  type: string;
+}
 
 export function App() {
   const [mode, setMode] = useState<'login' | 'setup'>('login');
@@ -6,6 +12,25 @@ export function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
+  const [accessToken, setAccessToken] = useState('');
+  const [sources, setSources] = useState<PaymentSource[]>([]);
+  const [transactionCount, setTransactionCount] = useState(0);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    fetch('/api/payment-sources', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then(setSources);
+    fetch('/api/transactions', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
+      .then((response) => response.json())
+      .then((rows) =>
+        setTransactionCount(Array.isArray(rows) ? rows.length : 0),
+      );
+  }, [accessToken]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -24,6 +49,7 @@ export function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Request failed');
+      setAccessToken(data.accessToken || '');
       setMessage(
         data.mustChangePassword
           ? 'Password change required.'
@@ -32,6 +58,35 @@ export function App() {
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Request failed');
     }
+  };
+
+  const quickAdd = async () => {
+    if (!accessToken || !sources[0]) {
+      setMessage('Create or seed a payment source first.');
+      return;
+    }
+    const response = await fetch('/api/transactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        amount: 450,
+        date: new Date().toISOString(),
+        category: 'NEEDS',
+        subCategory: 'Groceries',
+        paymentSourceId: sources[0].id,
+        type: 'DEBIT',
+        note: 'Quick add',
+      }),
+    });
+    if (!response.ok) {
+      setMessage('Could not create transaction.');
+      return;
+    }
+    setTransactionCount((count) => count + 1);
+    setMessage('Transaction added.');
   };
 
   return (
@@ -85,6 +140,20 @@ export function App() {
         </form>
         {message ? (
           <p className="mt-4 text-sm text-slate-300">{message}</p>
+        ) : null}
+        {accessToken ? (
+          <div className="mt-6 border-t border-slate-800 pt-6">
+            <button
+              type="button"
+              className="w-full rounded-lg border border-sky-500 px-4 py-2 text-sky-400"
+              onClick={quickAdd}
+            >
+              Quick-add INR 450 groceries
+            </button>
+            <p className="mt-3 text-sm text-slate-400">
+              {transactionCount} transaction(s) in history
+            </p>
+          </div>
         ) : null}
         <button
           type="button"

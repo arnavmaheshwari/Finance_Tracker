@@ -19,6 +19,30 @@ async function main() {
       role: 'ADMIN',
     },
   });
+
+  const devUser = await prisma.user.findUnique({
+    where: { email: 'dev@finance-tracker.local' },
+  });
+  if (devUser) {
+    const sources = [
+      ['Credit Card', 'CREDIT_CARD'],
+      ['Debit Card', 'DEBIT_CARD'],
+      ['UPI', 'UPI'],
+      ['Cash', 'CASH'],
+      ['Bank Transfer', 'BANK_TRANSFER'],
+      ['Pluxee', 'PREPAID_CARD'],
+    ] as const;
+    for (const [name, type] of sources) {
+      const existing = await prisma.paymentSource.findFirst({
+        where: { userId: devUser.id, name, deletedAt: null },
+      });
+      if (!existing) {
+        await prisma.paymentSource.create({
+          data: { userId: devUser.id, name, type },
+        });
+      }
+    }
+  }
   console.log('DEV seed complete');
 }
 

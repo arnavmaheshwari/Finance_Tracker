@@ -40,3 +40,43 @@ model RefreshSession {
   @@index([userId])
   @@index([expiresAt])
 }
+
+model PaymentSource {
+  id        String        @id @default(cuid())
+  userId    String
+  name      String
+  type      String
+  metadata  String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  deletedAt DateTime?
+  transactions Transaction[]
+
+  @@index([userId])
+  @@index([type])
+}
+
+model Transaction {
+  id              String        @id @default(cuid())
+  userId          String
+  amount          Decimal       @db.Decimal(18, 2)
+  date            DateTime
+  category        String
+  subCategory     String
+  paymentSourceId String
+  type            String
+  note            String?
+  tags            String?
+  billPaid        Boolean?
+  reminderDate    DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  deletedAt       DateTime?
+  paymentSource   PaymentSource @relation(fields: [paymentSourceId], references: [id])
+
+  @@index([userId])
+  @@index([date])
+  @@index([category])
+  @@index([subCategory])
+  @@index([paymentSourceId])
+}

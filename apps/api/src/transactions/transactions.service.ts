@@ -1,0 +1,108 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  TransactionFilters,
+  TransactionRepository,
+} from './transaction.repository';
+
+export interface TransactionInput {
+  amount: number;
+  date: string;
+  category: string;
+  subCategory: string;
+  paymentSourceId: string;
+  type: 'DEBIT' | 'CREDIT';
+  note?: string;
+  tags?: string[];
+  billPaid?: boolean;
+  reminderDate?: string;
+}
+
+@Injectable()
+export class TransactionsService {
+  constructor(
+    private readonly repository: TransactionRepository,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  list(userId: string, filters: TransactionFilters) {
+    return this.repository.findAll(userId, filters);
+  }
+
+  async create(userId: string, input: TransactionInput) {
+    const normalized = await this.normalize(userId, input);
+    return this.repository.create(userId, normalized);
+  }
+
+  async bulkCreate(userId: string, inputs: TransactionInput[]) {
+    if (!inputs.length)
+      throw new BadRequestException('At least one transaction is required');
+    if (inputs.length > 500)
+      throw new BadRequestException('A maximum of 500 rows is supported');
+    const normalized = [];
+    for (const input of inputs)
+      normalized.push(await this.normalize(userId, input));
+    return this.repository.createMany(userId, normalized);
+  }
+
+  async update(userId: string, id: string, input: Partial<TransactionInput>) {
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Transaction not found');
+    const merged = {
+      amount: Number(existing.amount),
+      date: existing.date.toISOString(),
+      category: existing.category,
+      subCategory: existing.subCategory,
+      paymentSourceId: existing.paymentSourceId,
+      type: existing.type as 'DEBIT' | 'CREDIT',
+      note: existing.note || undefined,
+      tags: existing.tags ? JSON.parse(existing.tags) : undefined,
+      billPaid: existing.billPaid ?? undefined,
+      reminderDate: existing.reminderDate?.toISOString(),
+      ...input,
+    };
+    return this.repository.update(
+      userId,
+      id,
+      await this.normalize(userId, merged),
+    );
+  }
+
+  async remove(userId: string, id: string) {
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Transaction not found');
+    return this.repository.softDelete(userId, id);
+  }
+
+  private async normalize(userId: string, input: TransactionInput) {
+    if (!['INVESTMENTS', 'NEEDS', 'WANTS'].includes(input.category)) {
+      throw new BadRequestException('Invalid top-level category');
+    }
+    if (!['DEBIT', 'CREDIT'].includes(input.type)) {
+      throw new BadRequestException('Invalid transaction type');
+    }
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new BadRequestException('Amount must be greater than zero');
+    }
+    if (!input.subCategory.trim())
+      throw new BadRequestException('Sub-category is required');
+
+    const source = await this.prisma.paymentSource.findFirst({
+      where: { id: input.paymentSourceId, userId, deletedAt: null },
+    });
+    if (!source) throw new BadRequestException('Payment source not found');
+
+    return {
+      amount: input.amount,
+      date: new Date(input.date),
+      category: input.category,
+      subCategory: input.subCategory.trim(),
+      paymentSourceId: input.paymentSourceId,
+      type: input.type,
+      note: input.note?.trim() || null,
+      tags: input.tags?.length ? JSON.stringify(input.tags) : null,
+      billPaid: input.billPaid ?? null,
+      reminderDate: input.reminderDate ? new Date(input.reminderDate) : null,
+    };
+  }
+}
