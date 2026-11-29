@@ -470,30 +470,40 @@ button:disabled {
 .table-panel table {
   min-width: 1120px;
 }
-.table-filter-row th {
-  vertical-align: top;
-  padding: 8px;
+.transaction-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel2);
 }
-.table-filter-row input,
-.table-filter-row select {
-  display: block;
+.transaction-filter-field {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.transaction-filter-field input,
+.transaction-filter-field select {
   width: 100%;
-  min-width: 105px;
-  height: 36px;
-  margin: 4px 0;
+  min-width: 0;
+  height: 38px;
   border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 0 8px;
+  border-radius: 8px;
+  padding: 0 10px;
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
 }
-.table-filter-row label {
-  display: block;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
+.transaction-amount-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 .table-toolbar {
   padding: 14px 16px;
@@ -1273,6 +1283,9 @@ td small {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .transaction-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
   .asset-grid {
     grid-template-columns: 1fr;
   }
@@ -1338,6 +1351,9 @@ td small {
   .settings-grid,
   .plan-layout {
     grid-template-columns: 1fr;
+  }
+  .transaction-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .top-actions > .secondary-button span,
   .top-actions > .primary-button span {
@@ -1410,6 +1426,10 @@ td small {
   }
   .search {
     margin-left: 0;
+  }
+  .transaction-filters {
+    gap: 10px;
+    padding: 12px;
   }
   .plan-category-row {
     grid-template-columns: minmax(0, 1fr) 34px;
