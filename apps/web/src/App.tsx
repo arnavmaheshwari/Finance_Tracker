@@ -250,6 +250,36 @@ export const matchesTransactionFilters = (
   );
 };
 
+export const transactionSpendingTotals = (
+  transactions: Array<Pick<TransactionRow, 'amount' | 'category' | 'type'>>,
+) => {
+  const amountsInCents = {
+    WANTS: 0,
+    NEEDS: 0,
+    INVESTMENTS: 0,
+  };
+  for (const transaction of transactions) {
+    if (
+      transaction.type === 'DEBIT' &&
+      transaction.category in amountsInCents
+    ) {
+      amountsInCents[transaction.category as keyof typeof amountsInCents] +=
+        Math.round(Number(transaction.amount) * 100);
+    }
+  }
+  const categoryTotals = {
+    WANTS: amountsInCents.WANTS / 100,
+    NEEDS: amountsInCents.NEEDS / 100,
+    INVESTMENTS: amountsInCents.INVESTMENTS / 100,
+  };
+  return {
+    categoryTotals,
+    total:
+      Object.values(amountsInCents).reduce((sum, amount) => sum + amount, 0) /
+      100,
+  };
+};
+
 const dateKeyFromParts = (year: number, month: number, day: number) =>
   `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
@@ -2470,28 +2500,19 @@ function TransactionsPage({ token }: { token: string }) {
     });
   });
   const groupedRows = groupTransactionRows(filtered);
-  const categoryTotals = {
-    WANTS: 0,
-    NEEDS: 0,
-    INVESTMENTS: 0,
-  };
-  for (const row of rows) {
-    const transactionDate = dateKey(row.date);
-    if (
-      row.type === 'DEBIT' &&
-      (!monthFilter || transactionDate.startsWith(monthFilter)) &&
-      (!dateFrom || transactionDate >= dateFrom) &&
-      (!dateTo || transactionDate <= dateTo) &&
-      row.category in categoryTotals
-    ) {
-      categoryTotals[row.category as keyof typeof categoryTotals] += Math.round(
-        Number(row.amount) * 100,
-      );
-    }
-  }
-  const monthlyTotal =
-    Object.values(categoryTotals).reduce((sum, amount) => sum + amount, 0) /
-    100;
+  const { categoryTotals, total: monthlyTotal } =
+    transactionSpendingTotals(filtered);
+  const hasAdditionalFilters = [
+    dateFrom,
+    dateTo,
+    descriptionFilter,
+    categoryFilter,
+    typeFilter,
+    sourceNameFilter,
+    accountFilter,
+    minAmountFilter,
+    maxAmountFilter,
+  ].some(Boolean);
   const monthLabel = new Date(
     `${monthFilter || dateFrom.slice(0, 7) || dateKey(new Date()).slice(0, 7)}-01T00:00:00.000Z`,
   ).toLocaleDateString('en-IN', {
@@ -2697,8 +2718,8 @@ function TransactionsPage({ token }: { token: string }) {
         <div className="panel-title">
           <div>
             <p>
-              {dateFrom || dateTo
-                ? 'Selected dates'
+              {hasAdditionalFilters
+                ? 'Filtered spending'
                 : monthFilter
                   ? `${monthLabel} spending`
                   : 'All-time spending'}
@@ -2710,7 +2731,7 @@ function TransactionsPage({ token }: { token: string }) {
           {Object.entries(categoryTotals).map(([category, amount]) => (
             <div key={category}>
               <span>{category}</span>
-              <strong>{currency(amount / 100)}</strong>
+              <strong>{currency(amount)}</strong>
             </div>
           ))}
         </div>

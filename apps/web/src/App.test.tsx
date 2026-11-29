@@ -6,6 +6,7 @@ import {
   formatInsightAmounts,
   groupTransactionRows,
   matchesTransactionFilters,
+  transactionSpendingTotals,
 } from './App';
 
 describe('App', () => {
@@ -131,5 +132,53 @@ describe('App', () => {
         from: '2026-11-30',
       }),
     ).toBe(false);
+  });
+
+  it('calculates spending totals from the filtered transaction rows', () => {
+    const transactions = [
+      {
+        amount: 20,
+        category: 'WANTS',
+        type: 'DEBIT',
+        subCategory: 'Selected item',
+        date: '2026-11-29',
+      },
+      {
+        amount: 7.5,
+        category: 'NEEDS',
+        type: 'DEBIT',
+        subCategory: 'Selected bill',
+        date: '2026-11-29',
+      },
+      {
+        amount: 12,
+        category: 'INVESTMENTS',
+        type: 'DEBIT',
+        subCategory: 'Selected SIP',
+        date: '2026-11-29',
+      },
+      {
+        amount: 100,
+        category: 'WANTS',
+        type: 'DEBIT',
+        subCategory: 'Different item',
+        date: '2026-11-29',
+      },
+      {
+        amount: 500,
+        category: 'INCOME',
+        type: 'CREDIT',
+        subCategory: 'Selected salary',
+        date: '2026-11-29',
+      },
+    ];
+    const visibleTransactions = transactions.filter((transaction) =>
+      matchesTransactionFilters(transaction, { description: 'selected' }),
+    );
+
+    expect(transactionSpendingTotals(visibleTransactions)).toEqual({
+      categoryTotals: { WANTS: 20, NEEDS: 7.5, INVESTMENTS: 12 },
+      total: 39.5,
+    });
   });
 });
