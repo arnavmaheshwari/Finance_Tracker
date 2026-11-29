@@ -467,6 +467,34 @@ button:disabled {
   padding: 0;
   overflow: hidden;
 }
+.table-panel table {
+  min-width: 1120px;
+}
+.table-filter-row th {
+  vertical-align: top;
+  padding: 8px;
+}
+.table-filter-row input,
+.table-filter-row select {
+  display: block;
+  width: 100%;
+  min-width: 105px;
+  height: 36px;
+  margin: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.table-filter-row label {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
 .table-toolbar {
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);

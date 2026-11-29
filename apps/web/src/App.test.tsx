@@ -5,6 +5,7 @@ import {
   dashboardLiquidBalanceBreakdown,
   formatInsightAmounts,
   groupTransactionRows,
+  matchesTransactionFilters,
 } from './App';
 
 describe('App', () => {
@@ -96,5 +97,39 @@ describe('App', () => {
     expect(
       grouped[0].transactions.map((transaction) => transaction.id),
     ).toEqual(['transaction-1', 'transaction-2']);
+  });
+
+  it('matches date, description, category, source, type, account, and amount filters', () => {
+    const transaction = {
+      id: 'transaction-1',
+      amount: 450,
+      date: '2026-11-29T04:30:00.000Z',
+      category: 'NEEDS',
+      subCategory: 'Groceries',
+      note: 'Weekend market',
+      type: 'DEBIT',
+      paymentSourceId: 'upi',
+      paymentSource: { name: 'UPI' },
+      account: { id: 'account-1', bank: 'ICICI Bank' },
+    };
+
+    expect(
+      matchesTransactionFilters(transaction, {
+        from: '2026-11-29',
+        to: '2026-11-29',
+        description: 'market',
+        category: 'NEEDS',
+        type: 'DEBIT',
+        sourceName: 'UPI',
+        accountId: 'account-1',
+        minAmount: '400',
+        maxAmount: '500',
+      }),
+    ).toBe(true);
+    expect(
+      matchesTransactionFilters(transaction, {
+        from: '2026-11-30',
+      }),
+    ).toBe(false);
   });
 });

@@ -1,6 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { DashboardRepository } from './dashboard.repository';
 
+export const dashboardDateKey = (date: Date) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+  }).formatToParts(date);
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
 @Injectable()
 export class DashboardService {
   constructor(private readonly repository: DashboardRepository) {}
@@ -27,7 +39,7 @@ export class DashboardService {
       );
       const source = transaction.paymentSource.name;
       bySource.set(source, (bySource.get(source) || 0) + amount);
-      const day = transaction.date.toISOString().slice(0, 10);
+      const day = dashboardDateKey(transaction.date);
       byDay.set(day, (byDay.get(day) || 0) + amount);
     }
 

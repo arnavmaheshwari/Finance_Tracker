@@ -215,6 +215,41 @@ export const groupTransactionRows = (rows: TransactionRow[]) => {
   }));
 };
 
+export const matchesTransactionFilters = (
+  row: TransactionRow & {
+    account?: { id?: string; nickname?: string | null; bank: string } | null;
+  },
+  filters: {
+    month?: string;
+    from?: string;
+    to?: string;
+    description?: string;
+    category?: string;
+    type?: string;
+    sourceName?: string;
+    accountId?: string;
+    minAmount?: string;
+    maxAmount?: string;
+  },
+) => {
+  const transactionDate = dateKey(row.date);
+  const description = `${row.subCategory} ${row.note || ''}`.toLowerCase();
+  const amount = Number(row.amount);
+  return (
+    (!filters.month || transactionDate.startsWith(filters.month)) &&
+    (!filters.from || transactionDate >= filters.from) &&
+    (!filters.to || transactionDate <= filters.to) &&
+    (!filters.description ||
+      description.includes(filters.description.toLocaleLowerCase())) &&
+    (!filters.category || row.category === filters.category) &&
+    (!filters.type || row.type === filters.type) &&
+    (!filters.sourceName || row.paymentSource?.name === filters.sourceName) &&
+    (!filters.accountId || row.account?.id === filters.accountId) &&
+    (!filters.minAmount || amount >= Number(filters.minAmount)) &&
+    (!filters.maxAmount || amount <= Number(filters.maxAmount))
+  );
+};
+
 const dateKeyFromParts = (year: number, month: number, day: number) =>
   `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
@@ -375,11 +410,12 @@ export function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const navigate = (next: Route) => {
+  const navigate = (next: Route, filters?: Record<string, string>) => {
     if (next === 'ai') setAiPageVisited(true);
     setRoute(next);
     setMobileNav(false);
-    window.history.pushState({}, '', `/${next}`);
+    const query = new URLSearchParams(filters || {}).toString();
+    window.history.pushState({}, '', `/${next}${query ? `?${query}` : ''}`);
   };
 
   const saveSession = (data: any) => {
@@ -2053,7 +2089,7 @@ function DashboardPage({
   navigate,
 }: {
   token: string;
-  navigate: (r: Route) => void;
+  navigate: (r: Route, filters?: Record<string, string>) => void;
 }) {
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
@@ -2095,6 +2131,12 @@ function DashboardPage({
     );
   if (!data)
     return <PageHeader title="Dashboard" subtitle="Your financial overview" />;
+  const chartDateRange: Record<string, string> = data.range
+    ? {
+        from: dateKey(data.range.from),
+        to: dateKey(data.range.to),
+      }
+    : {};
   return (
     <>
       <PageHeader title="Dashboard" subtitle="A clear view of your month" />
@@ -2126,13 +2168,21 @@ function DashboardPage({
         <section className="panel chart-panel">
           <div className="panel-title">
             <div>
-              <p>Spending trend</p>
+              <p>Spending trend · click a day to view its transactions</p>
               <h2>{currency(data.totals?.spend)}</h2>
             </div>
           </div>
           <div className="chart">
             <ResponsiveContainer>
-              <LineChart data={data.spendTrend}>
+              <LineChart
+                data={data.spendTrend}
+                onClick={(state: any) => {
+                  const date = state?.activePayload?.[0]?.payload?.date;
+                  if (date) {
+                    navigate('transactions', { from: date, to: date });
+                  }
+                }}
+              >
                 <XAxis dataKey="date" hide />
                 <YAxis width={100} tickFormatter={currencyAxis} />
                 <Tooltip formatter={(v) => currency(v)} />
@@ -2142,6 +2192,7 @@ function DashboardPage({
                   stroke="#2563eb"
                   strokeWidth={3}
                   dot={false}
+                  activeDot={{ r: 6, cursor: 'pointer' }}
                 />
               </LineChart>
             </ResponsiveContainer>
@@ -2149,7 +2200,7 @@ function DashboardPage({
         </section>
         <section className="panel">
           <div className="panel-title">
-            <p>Category split</p>
+            <p>Category split · click a category to filter transactions</p>
           </div>
           {data.categoryBreakdown?.length ? (
             <div className="chart">
@@ -2163,6 +2214,16 @@ function DashboardPage({
                     outerRadius={78}
                     fill="#2563eb"
                     paddingAngle={3}
+                    cursor="pointer"
+                    onClick={(entry: any) => {
+                      const category = entry?.name || entry?.payload?.name;
+                      if (category) {
+                        navigate('transactions', {
+                          ...chartDateRange,
+                          category,
+                        });
+                      }
+                    }}
                   />
                   <Tooltip formatter={(v) => currency(v)} />
                 </PieChart>
@@ -2177,7 +2238,7 @@ function DashboardPage({
         </section>
         <section className="panel">
           <div className="panel-title">
-            <p>Payment sources</p>
+            <p>Payment sources · click a bar to filter transactions</p>
           </div>
           {data.sourceBreakdown?.length ? (
             <div className="chart">
@@ -2186,7 +2247,21 @@ function DashboardPage({
                   <XAxis dataKey="name" />
                   <YAxis width={100} tickFormatter={currencyAxis} />
                   <Tooltip formatter={(v) => currency(v)} />
-                  <Bar dataKey="value" fill="#14b8a6" radius={[6, 6, 0, 0]} />
+                  <Bar
+                    dataKey="value"
+                    fill="#14b8a6"
+                    radius={[6, 6, 0, 0]}
+                    cursor="pointer"
+                    onClick={(entry: any) => {
+                      const sourceName = entry?.payload?.name || entry?.name;
+                      if (sourceName) {
+                        navigate('transactions', {
+                          ...chartDateRange,
+                          sourceName,
+                        });
+                      }
+                    }}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -2239,15 +2314,31 @@ function Stat({
 }
 
 function TransactionsPage({ token }: { token: string }) {
+  const initialParams =
+    typeof window === 'undefined'
+      ? new URLSearchParams()
+      : new URLSearchParams(window.location.search);
+  const initialFrom = initialParams.get('from') || '';
+  const initialTo = initialParams.get('to') || '';
+  const initialCategory = initialParams.get('category') || '';
+  const initialSourceName = initialParams.get('sourceName') || '';
   const [rows, setRows] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
   const [monthFilter, setMonthFilter] = useState(() =>
-    dateKey(new Date()).slice(0, 7),
+    initialFrom || initialTo || initialCategory || initialSourceName
+      ? ''
+      : initialParams.get('month') || dateKey(new Date()).slice(0, 7),
   );
-  const [categoryFilter, setCategoryFilter] = useState('');
-  const [sourceFilter, setSourceFilter] = useState('');
+  const [dateFrom, setDateFrom] = useState(initialFrom);
+  const [dateTo, setDateTo] = useState(initialTo);
+  const [descriptionFilter, setDescriptionFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState(initialCategory);
+  const [typeFilter, setTypeFilter] = useState('');
+  const [sourceNameFilter, setSourceNameFilter] = useState(initialSourceName);
+  const [accountFilter, setAccountFilter] = useState('');
+  const [minAmountFilter, setMinAmountFilter] = useState('');
+  const [maxAmountFilter, setMaxAmountFilter] = useState('');
   const [bulkOpen, setBulkOpen] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -2374,19 +2465,18 @@ function TransactionsPage({ token }: { token: string }) {
     }
   };
   const filtered = rows.filter((row) => {
-    const accountName = row.account
-      ? row.account.nickname || row.account.bank
-      : '';
-    const matchesSearch =
-      `${row.note || ''} ${row.subCategory} ${row.category} ${row.paymentSource?.name || ''} ${accountName}`
-        .toLowerCase()
-        .includes(search.toLowerCase());
-    return (
-      dateKey(row.date).startsWith(monthFilter) &&
-      (!categoryFilter || row.category === categoryFilter) &&
-      (!sourceFilter || row.paymentSourceId === sourceFilter) &&
-      matchesSearch
-    );
+    return matchesTransactionFilters(row, {
+      month: monthFilter,
+      from: dateFrom,
+      to: dateTo,
+      description: descriptionFilter,
+      category: categoryFilter,
+      type: typeFilter,
+      sourceName: sourceNameFilter,
+      accountId: accountFilter,
+      minAmount: minAmountFilter,
+      maxAmount: maxAmountFilter,
+    });
   });
   const groupedRows = groupTransactionRows(filtered);
   const categoryTotals = {
@@ -2395,9 +2485,12 @@ function TransactionsPage({ token }: { token: string }) {
     INVESTMENTS: 0,
   };
   for (const row of rows) {
+    const transactionDate = dateKey(row.date);
     if (
       row.type === 'DEBIT' &&
-      dateKey(row.date).startsWith(monthFilter) &&
+      (!monthFilter || transactionDate.startsWith(monthFilter)) &&
+      (!dateFrom || transactionDate >= dateFrom) &&
+      (!dateTo || transactionDate <= dateTo) &&
       row.category in categoryTotals
     ) {
       categoryTotals[row.category as keyof typeof categoryTotals] += Math.round(
@@ -2409,12 +2502,31 @@ function TransactionsPage({ token }: { token: string }) {
     Object.values(categoryTotals).reduce((sum, amount) => sum + amount, 0) /
     100;
   const monthLabel = new Date(
-    `${monthFilter}-01T00:00:00.000Z`,
+    `${monthFilter || dateFrom.slice(0, 7) || dateKey(new Date()).slice(0, 7)}-01T00:00:00.000Z`,
   ).toLocaleDateString('en-IN', {
     month: 'long',
     year: 'numeric',
     timeZone: 'Asia/Kolkata',
   });
+  const sourceNames = [
+    ...new Set(
+      rows
+        .map((row) => row.paymentSource?.name)
+        .filter((name): name is string => Boolean(name)),
+    ),
+  ].sort((first, second) => first.localeCompare(second));
+  const clearFilters = () => {
+    setMonthFilter('');
+    setDateFrom('');
+    setDateTo('');
+    setDescriptionFilter('');
+    setCategoryFilter('');
+    setTypeFilter('');
+    setSourceNameFilter('');
+    setAccountFilter('');
+    setMinAmountFilter('');
+    setMaxAmountFilter('');
+  };
   const parseCsv = (text: string) => {
     const lines = text.trim().split(/\r?\n/).filter(Boolean);
     if (!lines.length) return [];
@@ -2593,7 +2705,13 @@ function TransactionsPage({ token }: { token: string }) {
       <section className="panel monthly-totals">
         <div className="panel-title">
           <div>
-            <p>{monthLabel} spending</p>
+            <p>
+              {dateFrom || dateTo
+                ? 'Selected dates'
+                : monthFilter
+                  ? `${monthLabel} spending`
+                  : 'All-time spending'}
+            </p>
             <h2>{currency(monthlyTotal)}</h2>
           </div>
         </div>
@@ -2612,39 +2730,19 @@ function TransactionsPage({ token }: { token: string }) {
             type="month"
             aria-label="Filter by month"
             value={monthFilter}
-            onChange={(e) =>
-              setMonthFilter(e.target.value || dateKey(new Date()).slice(0, 7))
-            }
+            onChange={(e) => {
+              setMonthFilter(e.target.value);
+              setDateFrom('');
+              setDateTo('');
+            }}
           />
-          <select
-            aria-label="Filter by category"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={clearFilters}
           >
-            <option value="">All categories</option>
-            <option value="WANTS">Wants</option>
-            <option value="NEEDS">Needs</option>
-            <option value="INVESTMENTS">Investments</option>
-            <option value="INCOME">Income</option>
-          </select>
-          <select
-            aria-label="Filter by payment source"
-            value={sourceFilter}
-            onChange={(e) => setSourceFilter(e.target.value)}
-          >
-            <option value="">All payment sources</option>
-            {sources.map((source) => (
-              <option key={source.id} value={source.id}>
-                {source.name}
-              </option>
-            ))}
-          </select>
-          <input
-            className="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search transactions…"
-          />
+            Clear filters
+          </button>
           <CsvExport token={token} />
         </div>
         {loading ? (
@@ -2657,7 +2755,7 @@ function TransactionsPage({ token }: { token: string }) {
         ) : groupedRows.length === 0 ? (
           <EmptyState
             title="No transactions found"
-            detail="Try changing the month, category, source, or search text."
+            detail="Try changing the date, description, category, type, source, or amount filters."
           />
         ) : (
           <div className="table-wrap">
@@ -2671,6 +2769,113 @@ function TransactionsPage({ token }: { token: string }) {
                   <th>Payment source / account</th>
                   <th className="right">Amount</th>
                   <th>Actions</th>
+                </tr>
+                <tr className="table-filter-row">
+                  <th>
+                    <label>
+                      From
+                      <input
+                        type="date"
+                        aria-label="Filter from date"
+                        value={dateFrom}
+                        onChange={(e) => {
+                          setDateFrom(e.target.value);
+                          if (e.target.value) setMonthFilter('');
+                        }}
+                      />
+                    </label>
+                    <label>
+                      To
+                      <input
+                        type="date"
+                        aria-label="Filter to date"
+                        value={dateTo}
+                        onChange={(e) => {
+                          setDateTo(e.target.value);
+                          if (e.target.value) setMonthFilter('');
+                        }}
+                      />
+                    </label>
+                  </th>
+                  <th>
+                    <input
+                      aria-label="Filter by description"
+                      placeholder="Description or note"
+                      value={descriptionFilter}
+                      onChange={(e) => setDescriptionFilter(e.target.value)}
+                    />
+                  </th>
+                  <th>
+                    <select
+                      aria-label="Filter by category"
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                    >
+                      <option value="">All categories</option>
+                      <option value="WANTS">Wants</option>
+                      <option value="NEEDS">Needs</option>
+                      <option value="INVESTMENTS">Investments</option>
+                      <option value="INCOME">Income</option>
+                    </select>
+                  </th>
+                  <th>
+                    <select
+                      aria-label="Filter by transaction type"
+                      value={typeFilter}
+                      onChange={(e) => setTypeFilter(e.target.value)}
+                    >
+                      <option value="">All types</option>
+                      <option value="DEBIT">Debit</option>
+                      <option value="CREDIT">Credit</option>
+                    </select>
+                  </th>
+                  <th>
+                    <select
+                      aria-label="Filter by payment source"
+                      value={sourceNameFilter}
+                      onChange={(e) => setSourceNameFilter(e.target.value)}
+                    >
+                      <option value="">All payment sources</option>
+                      {sourceNames.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filter by bank account"
+                      value={accountFilter}
+                      onChange={(e) => setAccountFilter(e.target.value)}
+                    >
+                      <option value="">All bank accounts</option>
+                      {accounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.nickname || account.bank}
+                        </option>
+                      ))}
+                    </select>
+                  </th>
+                  <th>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      aria-label="Minimum transaction amount"
+                      placeholder="Min INR"
+                      value={minAmountFilter}
+                      onChange={(e) => setMinAmountFilter(e.target.value)}
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      aria-label="Maximum transaction amount"
+                      placeholder="Max INR"
+                      value={maxAmountFilter}
+                      onChange={(e) => setMaxAmountFilter(e.target.value)}
+                    />
+                  </th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
