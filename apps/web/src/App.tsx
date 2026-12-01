@@ -5323,9 +5323,21 @@ function MyMoneyPage({ token }: { token: string }) {
                   className="secondary-button"
                   type="button"
                   disabled={syncingFundNav || funds.length === 0}
-                  onClick={() => void syncFundNav()}
+                  aria-pressed={showCurrentFundValue}
+                  onClick={() => {
+                    if (showCurrentFundValue) {
+                      setShowCurrentFundValue(false);
+                    } else {
+                      setShowCurrentFundValue(true);
+                      void syncFundNav();
+                    }
+                  }}
                 >
-                  {syncingFundNav ? 'Syncing NAVs…' : 'Sync latest NAVs'}
+                  {syncingFundNav
+                    ? 'Syncing NAVs…'
+                    : showCurrentFundValue
+                      ? 'Show invested amount'
+                      : 'Sync latest NAVs & show current value'}
                 </button>
               </div>
               {fundNavNotice && (
