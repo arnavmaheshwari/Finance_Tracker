@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -329,6 +329,9 @@ const formatDateInIst = (value: string | Date) => {
   }).format(new Date(`${key}T00:00:00.000Z`));
 };
 
+const istDateToISOString = (date: string, time = '00:00') =>
+  new Date(`${date}T${time}:00+05:30`).toISOString();
+
 export function App() {
   const [token, setToken] = useState(() =>
     typeof window === 'undefined' ? '' : localStorage.getItem('ft_token') || '',
@@ -419,11 +422,7 @@ export function App() {
       })
         .then((response) => {
           if (response.status === 401) {
-            localStorage.removeItem('ft_token');
-            localStorage.removeItem('ft_refresh');
-            setToken('');
-            setRefreshToken('');
-            setUser(undefined);
+            window.dispatchEvent(new Event('ft-session-revoked'));
           }
         })
         .catch(() => undefined);
@@ -438,6 +437,22 @@ export function App() {
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    const onSessionRevoked = () => {
+      localStorage.removeItem('ft_token');
+      localStorage.removeItem('ft_refresh');
+      setToken('');
+      setRefreshToken('');
+      setUser(undefined);
+      setAuthMessage('Your session ended. Sign in again to continue.');
+      setRoute('dashboard');
+      window.history.replaceState({}, '', '/dashboard');
+    };
+    window.addEventListener('ft-session-revoked', onSessionRevoked);
+    return () =>
+      window.removeEventListener('ft-session-revoked', onSessionRevoked);
   }, []);
 
   const navigate = (next: Route, filters?: Record<string, string>) => {
@@ -601,6 +616,204 @@ export function App() {
           )}
         </main>
       </div>
+      <ReminderAlerts token={token} />
+    </div>
+  );
+}
+
+function ReminderAlerts({ token }: { token: string }) {
+  const [alerts, setAlerts] = useState<any[]>([]);
+  const [error, setError] = useState('');
+  const [rescheduleDate, setRescheduleDate] = useState(
+    shiftDateKey(dateKey(new Date()), 1),
+  );
+  const [closing, setClosing] = useState(false);
+  const [closingNotes, setClosingNotes] = useState('');
+  const refresh = useCallback(async () => {
+    try {
+      const currentAlerts = await api<any[]>(token, '/api/reminders/alerts');
+      setAlerts(currentAlerts);
+      setError('');
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not load reminder alerts',
+      );
+    }
+  }, [token]);
+  useEffect(() => {
+    void refresh();
+    const interval = window.setInterval(refresh, 60_000);
+    window.addEventListener('ft-refresh', refresh);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('ft-refresh', refresh);
+    };
+  }, [refresh]);
+  const reminder = alerts[0];
+  if (!reminder) {
+    return error ? (
+      <div className="reminder-alert-error" role="alert">
+        {error}
+      </div>
+    ) : null;
+  }
+  const missed = new Date(reminder.nextOccurrence).getTime() < Date.now();
+  const runAction = async (
+    endpoint: string,
+    body?: Record<string, unknown>,
+  ) => {
+    try {
+      await api(token, endpoint, {
+        method: 'PATCH',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      setClosing(false);
+      setClosingNotes('');
+      setRescheduleDate(shiftDateKey(dateKey(new Date()), 1));
+      window.dispatchEvent(new Event('ft-refresh'));
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not update reminder');
+    }
+  };
+  return (
+    <div className="reminder-alert-backdrop">
+      <section
+        className="modal reminder-alert-modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="reminder-alert-title"
+      >
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">
+              {missed ? 'Missed reminder' : 'Upcoming reminder'}
+            </p>
+            <h2 id="reminder-alert-title">{reminder.title}</h2>
+          </div>
+          <span className="reminder-alert-count">
+            {alerts.length > 1 ? `1 of ${alerts.length}` : ''}
+          </span>
+        </div>
+        <p className="reminder-alert-detail">
+          {missed
+            ? `This reminder was due ${formatDateInIst(reminder.nextOccurrence)}.`
+            : `Due ${formatDateInIst(reminder.nextOccurrence)}${reminder.time ? ` at ${reminder.time} IST` : ''}.`}
+          {reminder.amount ? ` · ${currency(reminder.amount)}` : ''}
+        </p>
+        {reminder.notes && <p className="muted">{reminder.notes}</p>}
+        {missed && (
+          <>
+            <label className="reminder-alert-date">
+              Reschedule to
+              <input
+                type="date"
+                min={shiftDateKey(dateKey(new Date()), 1)}
+                value={rescheduleDate}
+                onChange={(e) => setRescheduleDate(e.target.value)}
+              />
+            </label>
+            {closing && (
+              <label className="reminder-alert-date">
+                Closing notes (optional)
+                <textarea
+                  rows={3}
+                  value={closingNotes}
+                  onChange={(e) => setClosingNotes(e.target.value)}
+                />
+              </label>
+            )}
+          </>
+        )}
+        {error && <div className="error-box">{error}</div>}
+        <div className="reminder-alert-actions">
+          {missed ? (
+            closing ? (
+              <>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => setClosing(false)}
+                >
+                  Back
+                </button>
+                <button
+                  className="primary-button"
+                  type="button"
+                  onClick={() =>
+                    runAction(`/api/reminders/${reminder.id}/close`, {
+                      closingNotes,
+                    })
+                  }
+                >
+                  Close reminder
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() =>
+                    runAction(`/api/reminders/${reminder.id}/alert-snooze`, {
+                      until: new Date(
+                        Date.now() + 60 * 60 * 1000,
+                      ).toISOString(),
+                    })
+                  }
+                >
+                  Remind me in 1 hour
+                </button>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={!rescheduleDate}
+                  onClick={() =>
+                    runAction(`/api/reminders/${reminder.id}/reschedule`, {
+                      date: istDateToISOString(
+                        rescheduleDate,
+                        reminder.time || '09:00',
+                      ),
+                    })
+                  }
+                >
+                  Reschedule
+                </button>
+                <button
+                  className="primary-button danger-button"
+                  type="button"
+                  onClick={() => setClosing(true)}
+                >
+                  Close…
+                </button>
+              </>
+            )
+          ) : (
+            <>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() =>
+                  runAction(`/api/reminders/${reminder.id}/alert-snooze`, {
+                    until: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+                  })
+                }
+              >
+                Remind me in 1 hour
+              </button>
+              <button
+                className="primary-button"
+                type="button"
+                onClick={() =>
+                  runAction(`/api/reminders/${reminder.id}/alert-ack`)
+                }
+              >
+                Okay
+              </button>
+            </>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
@@ -689,7 +902,11 @@ function AuthScreen({
             ? 'Set up the first administrator account.'
             : 'Sign in to manage your finances.'}
         </p>
-        {message && <div className="success-box">{message}</div>}
+        {message && (
+          <div className="info-box" role="status">
+            {message}
+          </div>
+        )}
         <form onSubmit={submit}>
           {mode === 'setup' && (
             <label>
@@ -863,6 +1080,9 @@ async function api<T>(
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ message: 'Request failed' }));
+    if (res.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('ft-session-revoked'));
+    }
     throw new Error(data.message || 'Request failed');
   }
   return res.json();
@@ -905,6 +1125,7 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
   const [sources, setSources] = useState<Source[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [amount, setAmount] = useState('450');
+  const [date, setDate] = useState(dateKey(new Date()));
   const [category, setCategory] = useState('NEEDS');
   const [sub, setSub] = useState('Groceries');
   const [source, setSource] = useState('');
@@ -943,7 +1164,7 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
         method: 'POST',
         body: JSON.stringify({
           amount: Number(amount),
-          date: new Date().toISOString(),
+          date: istDateToISOString(date),
           category,
           subCategory: sub,
           paymentSourceId: source,
@@ -967,7 +1188,10 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
         <button
           type="button"
           className="primary-button"
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            setDate(dateKey(new Date()));
+            setOpen(true);
+          }}
         >
           ＋ <span>Quick add</span>
         </button>
@@ -990,6 +1214,15 @@ function QuickAdd({ token, onAdded }: { token: string; onAdded: () => void }) {
               </button>
             </div>
             <form onSubmit={submit} className="form-grid">
+              <label>
+                Date
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  required
+                />
+              </label>
               <label>
                 Amount (INR, ₹)
                 <input
@@ -1356,9 +1589,9 @@ function SettingsPage({ token, user }: { token: string; user?: AuthUser }) {
         method: 'PATCH',
         body: JSON.stringify({ currentPassword: current, newPassword: next }),
       });
-      setMessage('Password changed successfully.');
       setCurrent('');
       setNext('');
+      window.dispatchEvent(new Event('ft-session-revoked'));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not change password');
     }
@@ -3447,6 +3680,8 @@ function TransactionsPage({ token }: { token: string }) {
 
 function RemindersPage({ token }: { token: string }) {
   const [rows, setRows] = useState<any[]>([]);
+  const [closedRows, setClosedRows] = useState<any[]>([]);
+  const [showClosed, setShowClosed] = useState(false);
   const [deposits, setDeposits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -3457,6 +3692,8 @@ function RemindersPage({ token }: { token: string }) {
   const [recurrence, setRecurrence] = useState('NONE');
   const [time, setTime] = useState('09:00');
   const [notes, setNotes] = useState('');
+  const [closingReminder, setClosingReminder] = useState<any>();
+  const [closingNotes, setClosingNotes] = useState('');
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const [year, month] = dateKey(new Date()).split('-').map(Number);
     return new Date(year, month - 1, 1);
@@ -3465,10 +3702,12 @@ function RemindersPage({ token }: { token: string }) {
     setLoading(true);
     Promise.all([
       api<any[]>(token, '/api/reminders'),
+      api<any[]>(token, '/api/reminders/closed'),
       api<any>(token, '/api/my-money'),
     ])
-      .then(([reminders, money]) => {
+      .then(([reminders, closed, money]) => {
         setRows(reminders);
+        setClosedRows(closed);
         setDeposits(money.deposits.filter((deposit: any) => !deposit.closed));
         setError('');
       })
@@ -3486,7 +3725,7 @@ function RemindersPage({ token }: { token: string }) {
         body: JSON.stringify({
           title,
           amount: amount ? Number(amount) : undefined,
-          date: new Date(date).toISOString(),
+          date: istDateToISOString(date, time || '09:00'),
           time,
           recurrence,
           notes: notes || undefined,
@@ -3503,11 +3742,35 @@ function RemindersPage({ token }: { token: string }) {
     }
   };
   const done = async (id: string) => {
+    const reminder = rows.find((row) => row.id === id);
+    if (reminder?.recurrence === 'NONE') {
+      setClosingReminder(reminder);
+      setClosingNotes('');
+      return;
+    }
     try {
       await api(token, `/api/reminders/${id}/done`, { method: 'PATCH' });
+      window.dispatchEvent(new Event('ft-refresh'));
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not complete reminder');
+    }
+  };
+  const closeReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!closingReminder) return;
+    try {
+      await api(token, `/api/reminders/${closingReminder.id}/close`, {
+        method: 'PATCH',
+        body: JSON.stringify({ closingNotes }),
+      });
+      setClosingReminder(undefined);
+      setClosingNotes('');
+      setError('');
+      window.dispatchEvent(new Event('ft-refresh'));
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not close reminder');
     }
   };
   const snooze = async (id: string) => {
@@ -3606,15 +3869,60 @@ function RemindersPage({ token }: { token: string }) {
       />
       <p className="muted reminder-completion-note">
         For recurring reminders, Done completes this occurrence and advances it
-        to the next scheduled date. Future occurrences stay active; a one-time
-        reminder is completed.
+        to the next scheduled date. Close ends the reminder series. Closed
+        reminders and their notes are available in history.
       </p>
       {error && <ErrorState message={error} />}
+      <div className="reminder-view-tabs" role="tablist">
+        <button
+          type="button"
+          className={`secondary-button ${!showClosed ? 'active' : ''}`}
+          onClick={() => setShowClosed(false)}
+        >
+          Active reminders
+        </button>
+        <button
+          type="button"
+          className={`secondary-button ${showClosed ? 'active' : ''}`}
+          onClick={() => setShowClosed(true)}
+        >
+          Closed history ({closedRows.length})
+        </button>
+      </div>
       {loading ? (
         <div className="loading-inline">
           <span className="spinner small" />
           Loading reminders…
         </div>
+      ) : showClosed ? (
+        closedRows.length ? (
+          <div className="reminder-grid">
+            {closedRows.map((reminder) => (
+              <article
+                className="reminder-card closed-reminder"
+                key={reminder.id}
+              >
+                <div className="reminder-main">
+                  <h3>{reminder.title}</h3>
+                  <p>
+                    Closed {formatDateInIst(reminder.completedAt)}
+                    {reminder.amount ? ` · ${currency(reminder.amount)}` : ''}
+                  </p>
+                  <p>
+                    Closing notes: {reminder.closingNotes || 'No notes added.'}
+                  </p>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <section className="panel">
+            <EmptyState
+              title="No closed reminders"
+              detail="Reminders you close will appear here with any closing notes."
+            />
+          </section>
+        )
       ) : (
         <>
           <section className="panel reminder-calendar">
@@ -3804,8 +4112,20 @@ function RemindersPage({ token }: { token: string }) {
                         type="button"
                         onClick={() => done(r.id)}
                       >
-                        Done
+                        {r.recurrence === 'NONE' ? 'Close' : 'Done'}
                       </button>
+                      {r.recurrence !== 'NONE' && (
+                        <button
+                          className="secondary-button danger-button"
+                          type="button"
+                          onClick={() => {
+                            setClosingReminder(r);
+                            setClosingNotes('');
+                          }}
+                        >
+                          Close series
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -3813,6 +4133,48 @@ function RemindersPage({ token }: { token: string }) {
             </div>
           )}
         </>
+      )}
+      {closingReminder && (
+        <div className="modal-backdrop">
+          <section className="modal" role="dialog" aria-modal="true">
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Close reminder</p>
+                <h2>{closingReminder.title}</h2>
+              </div>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => setClosingReminder(undefined)}
+              >
+                ×
+              </button>
+            </div>
+            <form className="form-grid" onSubmit={closeReminder}>
+              <label>
+                Closing notes (optional)
+                <textarea
+                  rows={4}
+                  value={closingNotes}
+                  onChange={(e) => setClosingNotes(e.target.value)}
+                  placeholder="Add context about why this reminder was closed"
+                />
+              </label>
+              <div className="reminder-alert-actions">
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => setClosingReminder(undefined)}
+                >
+                  Cancel
+                </button>
+                <button className="primary-button" type="submit">
+                  Close reminder
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
       {open && (
         <div className="modal-backdrop">

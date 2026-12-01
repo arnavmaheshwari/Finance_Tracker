@@ -34,6 +34,19 @@ export class RemindersService {
     return this.repository.findDue(userId, new Date());
   }
 
+  closed(userId: string) {
+    return this.repository.findClosed(userId);
+  }
+
+  alerts(userId: string) {
+    const now = new Date();
+    return this.repository.findAlerts(
+      userId,
+      now,
+      new Date(now.getTime() + 24 * 60 * 60 * 1000),
+    );
+  }
+
   async create(userId: string, input: ReminderInput) {
     if (!input.title.trim()) throw new BadRequestException('Title is required');
     const recurrence = (input.recurrence || 'NONE').toUpperCase();
@@ -70,7 +83,15 @@ export class RemindersService {
     return this.repository.update(userId, id, {
       ...(input.title !== undefined ? { title: input.title.trim() } : {}),
       ...(input.amount !== undefined ? { amount: input.amount } : {}),
-      ...(date ? { date, nextOccurrence: date, snoozedUntil: null } : {}),
+      ...(date
+        ? {
+            date,
+            nextOccurrence: date,
+            snoozedUntil: null,
+            alertAcknowledgedAt: null,
+            alertSnoozedUntil: null,
+          }
+        : {}),
       ...(input.time !== undefined ? { time: input.time } : {}),
       recurrence,
       ...(input.notes !== undefined ? { notes: input.notes } : {}),
@@ -86,17 +107,51 @@ export class RemindersService {
     return this.repository.setSnooze(userId, id, date);
   }
 
-  async done(userId: string, id: string) {
+  async done(userId: string, id: string, closingNotes?: string) {
+    this.validateClosingNotes(closingNotes);
     const existing = await this.repository.findById(userId, id);
     if (!existing) throw new BadRequestException('Reminder not found');
     if (existing.recurrence === 'NONE') {
-      return this.repository.markDone(userId, id);
+      return this.repository.close(userId, id, closingNotes);
     }
     return this.repository.advance(
       userId,
       id,
       this.nextOccurrence(existing.nextOccurrence, existing.recurrence),
     );
+  }
+
+  async close(userId: string, id: string, closingNotes?: string) {
+    this.validateClosingNotes(closingNotes);
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Reminder not found');
+    return this.repository.close(userId, id, closingNotes);
+  }
+
+  async acknowledgeAlert(userId: string, id: string) {
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Reminder not found');
+    return this.repository.acknowledgeAlert(userId, id);
+  }
+
+  async snoozeAlert(userId: string, id: string, until: string) {
+    const date = new Date(until);
+    if (Number.isNaN(date.getTime()) || date <= new Date()) {
+      throw new BadRequestException('Choose a future reminder time');
+    }
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Reminder not found');
+    return this.repository.snoozeAlert(userId, id, date);
+  }
+
+  async reschedule(userId: string, id: string, date: string) {
+    const nextDate = new Date(date);
+    if (Number.isNaN(nextDate.getTime()) || nextDate <= new Date()) {
+      throw new BadRequestException('Choose a future reminder date');
+    }
+    const existing = await this.repository.findById(userId, id);
+    if (!existing) throw new BadRequestException('Reminder not found');
+    return this.repository.reschedule(userId, id, nextDate);
   }
 
   async remove(userId: string, id: string) {
@@ -136,5 +191,16 @@ export class RemindersService {
         break;
     }
     return next;
+  }
+
+  private validateClosingNotes(notes?: string) {
+    if (notes !== undefined && typeof notes !== 'string') {
+      throw new BadRequestException('Closing notes must be text');
+    }
+    if (notes && notes.length > 2000) {
+      throw new BadRequestException(
+        'Closing notes must be 2000 characters or fewer',
+      );
+    }
   }
 }

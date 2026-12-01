@@ -7,8 +7,41 @@ export class ReminderRepository {
 
   findAll(userId: string) {
     return this.prisma.reminder.findMany({
-      where: { userId, deletedAt: null },
+      where: { userId, deletedAt: null, completedAt: null },
       orderBy: [{ nextOccurrence: 'asc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  findClosed(userId: string) {
+    return this.prisma.reminder.findMany({
+      where: { userId, deletedAt: null, completedAt: { not: null } },
+      orderBy: [{ completedAt: 'desc' }, { updatedAt: 'desc' }],
+    });
+  }
+
+  findAlerts(userId: string, now: Date, until: Date) {
+    return this.prisma.reminder.findMany({
+      where: {
+        userId,
+        deletedAt: null,
+        completedAt: null,
+        nextOccurrence: { lte: until },
+        AND: [
+          {
+            OR: [
+              { alertSnoozedUntil: null },
+              { alertSnoozedUntil: { lte: now } },
+            ],
+          },
+          {
+            OR: [
+              { nextOccurrence: { lt: now } },
+              { alertAcknowledgedAt: null },
+            ],
+          },
+        ],
+      },
+      orderBy: { nextOccurrence: 'asc' },
     });
   }
 
@@ -37,21 +70,74 @@ export class ReminderRepository {
   setSnooze(userId: string, id: string, until: Date) {
     return this.prisma.reminder.updateMany({
       where: { id, userId, deletedAt: null },
-      data: { snoozedUntil: until, nextOccurrence: until },
+      data: {
+        snoozedUntil: until,
+        nextOccurrence: until,
+        alertAcknowledgedAt: null,
+        alertSnoozedUntil: null,
+      },
     });
   }
 
   markDone(userId: string, id: string) {
     return this.prisma.reminder.updateMany({
       where: { id, userId, deletedAt: null },
-      data: { completedAt: new Date(), snoozedUntil: null },
+      data: {
+        completedAt: new Date(),
+        snoozedUntil: null,
+        alertSnoozedUntil: null,
+      },
     });
   }
 
   advance(userId: string, id: string, nextOccurrence: Date) {
     return this.prisma.reminder.updateMany({
       where: { id, userId, deletedAt: null },
-      data: { nextOccurrence, snoozedUntil: null },
+      data: {
+        nextOccurrence,
+        snoozedUntil: null,
+        alertAcknowledgedAt: null,
+        alertSnoozedUntil: null,
+      },
+    });
+  }
+
+  acknowledgeAlert(userId: string, id: string) {
+    return this.prisma.reminder.updateMany({
+      where: { id, userId, deletedAt: null, completedAt: null },
+      data: { alertAcknowledgedAt: new Date(), alertSnoozedUntil: null },
+    });
+  }
+
+  snoozeAlert(userId: string, id: string, until: Date) {
+    return this.prisma.reminder.updateMany({
+      where: { id, userId, deletedAt: null, completedAt: null },
+      data: { alertSnoozedUntil: until },
+    });
+  }
+
+  reschedule(userId: string, id: string, date: Date) {
+    return this.prisma.reminder.updateMany({
+      where: { id, userId, deletedAt: null, completedAt: null },
+      data: {
+        date,
+        nextOccurrence: date,
+        snoozedUntil: null,
+        alertAcknowledgedAt: null,
+        alertSnoozedUntil: null,
+      },
+    });
+  }
+
+  close(userId: string, id: string, closingNotes?: string) {
+    return this.prisma.reminder.updateMany({
+      where: { id, userId, deletedAt: null, completedAt: null },
+      data: {
+        completedAt: new Date(),
+        closingNotes: closingNotes?.trim() || null,
+        snoozedUntil: null,
+        alertSnoozedUntil: null,
+      },
     });
   }
 

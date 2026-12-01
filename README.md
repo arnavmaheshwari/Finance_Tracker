@@ -20,8 +20,9 @@ database. Optional AI features use a locally running Ollama model.
   description without treating the transfer as a new expense.
 - **Planning:** build a monthly plan with custom categories. Planned categories
   reduce the savings-salary remainder; Pluxee is shown separately.
-- **Reminders:** create recurring reminders, view them on the calendar, and see
-  upcoming fixed-deposit maturities.
+- **Reminders:** create recurring reminders, receive persistent in-app alerts
+  for upcoming and overdue items, and review closed reminders with notes.
+  Reminders and fixed-deposit maturities appear on the calendar.
 - **AI Assistant:** use Ollama locally for spending insights and reviewed
   natural-language transaction proposals.
 - **Interface:** responsive navigation, light/dark themes, and consistent INR
@@ -105,7 +106,9 @@ Run from the repository root after setting up `.env`:
 ```
 
 Back up an existing database before applying schema updates. Never use
-`migrate reset` on a database containing financial records.
+`migrate reset` on a database containing financial records. This release adds
+reminder-alert/history and token-revocation columns; apply the migration before
+starting the updated app. It adds columns without deleting existing records.
 
 ### 4. Start the app
 
@@ -140,7 +143,14 @@ password.
 - **Monthly Plan:** enter salary estimates and add the categories you want to
   plan. Record actual salary receipts as credit transactions separately.
 - **Reminders:** add bills and recurring payments, then review their dates in
-  the calendar.
+  the calendar. Upcoming reminders alert up to 24 hours ahead across app tabs;
+  overdue reminders stay visible until you reschedule or close them. You can
+  acknowledge an upcoming alert, snooze it for an hour, or add optional closing
+  notes when closing a reminder. Closed reminders and notes remain in **Closed
+  history**. Marking a recurring reminder Done advances only its current
+  occurrence; closing it ends the series.
+- **Quick add:** the transaction date defaults to today in India time and can
+  be changed for back-dated entries.
 - **AI Assistant:** generate monthly insights or describe a transaction and
   review the proposed entry before saving it.
 
@@ -153,7 +163,8 @@ Implemented controls include:
 
 - bcrypt password hashing and password-policy checks;
 - short-lived access JWTs and randomly generated, hashed, rotating refresh
-  tokens;
+  tokens, with access tokens revoked after password changes, administrator
+  password resets, and account deactivation;
 - administrator-only user-management operations;
 - authenticated API routes and per-user scoping for financial records;
 - account and payment-source ownership checks for financial operations;
@@ -170,9 +181,13 @@ Important limitations:
 - The app does not configure HTTPS or application-level database-at-rest
   encryption. Do not expose it over a network without adding appropriate
   transport security and network restrictions.
+- A password is included in the browser's login request so the API can verify
+  it. Seeing it in your own browser's Network/DevTools panel is expected and
+  cannot be prevented by the app; the API stores a bcrypt hash, not the
+  submitted plaintext. The app binds to loopback and does not configure HTTPS,
+  so do not expose it beyond this computer without adding transport security.
 - Password recovery is a local administrator operation; the app does not send
-  reset emails. Existing access tokens remain usable until they expire after a
-  password change.
+  reset emails.
 - Only the insights request sends aggregate spending data to Ollama. Natural-
   language transaction proposals send the text you enter to the configured
   Ollama host. The default host is local; only configure a trusted endpoint.

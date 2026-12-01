@@ -45,5 +45,10 @@ describe('UsersService', () => {
     await expect(
       service.deactivate({ sub: 'admin', role: 'ADMIN' }, 'user-2'),
     ).resolves.toEqual({ id: 'user-2', isActive: false });
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { isActive: false, tokenVersion: { increment: 1 } },
+      }),
+    );
   });
 });

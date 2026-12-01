@@ -74,7 +74,7 @@ export class UsersService {
     });
     return this.prisma.user.update({
       where: { id: userId },
-      data: { isActive: false },
+      data: { isActive: false, tokenVersion: { increment: 1 } },
       select: { id: true, name: true, email: true, isActive: true },
     });
   }
@@ -99,6 +99,7 @@ export class UsersService {
       data: {
         passwordHash: await this.passwords.hash(temporaryPassword),
         mustChangePassword: true,
+        tokenVersion: { increment: 1 },
       },
       select: { id: true, name: true, email: true, mustChangePassword: true },
     });

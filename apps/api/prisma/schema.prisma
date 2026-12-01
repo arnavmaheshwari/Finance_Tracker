@@ -13,6 +13,7 @@ model User {
   email              String           @unique
   passwordHash       String
   role               String           @default("USER")
+  tokenVersion       Int              @default(0)
   mustChangePassword Boolean          @default(false)
   isActive           Boolean          @default(true)
   lastLoginAt        DateTime?
@@ -89,20 +90,23 @@ model Transaction {
 }
 
 model Reminder {
-  id             String    @id @default(cuid())
-  userId         String
-  title          String
-  amount         Decimal?  @db.Decimal(18, 2)
-  date           DateTime
-  time           String?
-  recurrence     String    @default("NONE")
-  notes          String?
-  snoozedUntil   DateTime?
-  completedAt    DateTime?
-  nextOccurrence DateTime
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  deletedAt      DateTime?
+  id                  String    @id @default(cuid())
+  userId              String
+  title               String
+  amount              Decimal?  @db.Decimal(18, 2)
+  date                DateTime
+  time                String?
+  recurrence          String    @default("NONE")
+  notes               String?
+  snoozedUntil        DateTime?
+  completedAt         DateTime?
+  closingNotes        String?   @db.NVarChar(2000)
+  alertAcknowledgedAt DateTime?
+  alertSnoozedUntil   DateTime?
+  nextOccurrence      DateTime
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
 
   @@index([userId])
   @@index([date])

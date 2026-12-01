@@ -416,11 +416,18 @@ button:disabled {
   margin: 0;
 }
 .error-box,
-.success-box {
+.success-box,
+.info-box {
   border-radius: 9px;
   padding: 12px 14px;
   font-size: 13px;
   margin: 10px 0;
+}
+.info-box {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  text-align: left;
 }
 .error-box {
   background: #fee2e2;
@@ -642,6 +649,85 @@ td small {
 }
 .reminder-completion-note {
   margin: -12px 0 16px;
+}
+.reminder-view-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.reminder-view-tabs .active {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.closed-reminder {
+  align-items: flex-start;
+}
+.reminder-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(15, 23, 42, 0.62);
+}
+.reminder-alert-modal {
+  width: min(520px, 100%);
+  z-index: 81;
+}
+.reminder-alert-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+.reminder-alert-detail {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.reminder-alert-date {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.reminder-alert-date input,
+.reminder-alert-date textarea {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.reminder-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.reminder-alert-error {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 80;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 13px;
+}
+.dark .reminder-alert-error {
+  border-color: #71303b;
+  background: #4a2028;
+  color: #fecaca;
 }
 .reminder-calendar {
   margin-bottom: 16px;

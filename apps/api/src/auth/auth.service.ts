@@ -80,7 +80,14 @@ export class AuthService {
         }
         throw error;
       });
-    return this.issueSession(user.id, user.email, 'ADMIN', false);
+    return this.issueSession(
+      user.id,
+      user.email,
+      'ADMIN',
+      false,
+      false,
+      user.tokenVersion,
+    );
   }
 
   async login(input: {
@@ -107,6 +114,7 @@ export class AuthService {
       user.role === 'ADMIN' ? 'ADMIN' : 'USER',
       input.rememberMe === true,
       user.mustChangePassword,
+      user.tokenVersion,
     );
   }
 
@@ -135,6 +143,7 @@ export class AuthService {
       session.user.role === 'ADMIN' ? 'ADMIN' : 'USER',
       session.rememberMe,
       session.user.mustChangePassword,
+      session.user.tokenVersion,
     );
   }
 
@@ -178,6 +187,7 @@ export class AuthService {
       data: {
         passwordHash: await this.passwords.hash(input.newPassword),
         mustChangePassword: false,
+        tokenVersion: { increment: 1 },
       },
     });
     await this.prisma.refreshSession.updateMany({
@@ -193,6 +203,7 @@ export class AuthService {
     role: 'ADMIN' | 'USER',
     rememberMe: boolean,
     mustChangePassword = false,
+    tokenVersion = 0,
   ) {
     const accessToken = await this.jwt.signAsync(
       {
@@ -201,6 +212,7 @@ export class AuthService {
         role,
         type: 'access',
         mustChangePassword,
+        tokenVersion,
       },
       {
         secret: process.env.JWT_ACCESS_SECRET,
