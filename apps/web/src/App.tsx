@@ -4837,7 +4837,7 @@ function MyMoneyPage({ token }: { token: string }) {
     }
   };
   const cachedNavSummary = (offlineMode = true) => {
-    const prefix = offlineMode ? 'Offline mode — ' : '';
+    const prefix = offlineMode ? 'Offline mode - ' : '';
     const cachedFunds = (data?.funds || []).filter(
       (fund: any) =>
         fund.currentNav != null && fund.navDate && fund.lastNavSyncedAt,
