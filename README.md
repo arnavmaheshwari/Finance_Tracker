@@ -15,7 +15,8 @@ database. Optional AI features use a locally running Ollama model.
 - **Transactions:** record debit and credit activity, categorize and filter
   entries, review monthly category totals, and export CSV.
 - **Accounts and assets:** track savings balances and minimums, cash, Pluxee,
-  credit-card limits, fixed deposits, and manually updated mutual-fund values.
+  credit-card limits, fixed deposits, and mutual-fund holdings with manually
+  synced MFapi.in NAV valuations.
 - **Transfers:** move money between tracked bank accounts and record a
   description without treating the transfer as a new expense. Review transfer
   history, edit bank-to-bank transfers, or cancel them with balance adjustments.
@@ -111,9 +112,11 @@ Run from the repository root after setting up `.env`:
 ```
 
 Back up an existing database before applying schema updates. Never use
-`migrate reset` on a database containing financial records. This release adds
-reminder-alert/history and token-revocation columns; apply the migration before
-starting the updated app. It adds columns without deleting existing records.
+`migrate reset` on a database containing financial records. The migrations add
+reminder-alert/history and token-revocation support, plus the missing MFapi
+scheme metadata and NAV-history table without deleting existing records.
+Existing mutual-fund units and cached NAV fields are retained; they do not need
+to be re-entered.
 
 ### 4. Start the app
 
@@ -143,8 +146,15 @@ password.
 
 - **Transactions:** choose **Debit** for money out and **Credit** for money in.
   Link bank-backed payments to the account that was used.
-- **My Money:** enter opening balances and maintain asset details. Mutual-fund
-  amounts are manually tracked values, not live NAV.
+- **My Money:** enter opening balances and maintain asset details. For each
+  mutual fund, link the exact MFapi.in scheme (including plan and option), and
+  maintain total units (up to 4 decimal places) and invested amount. Existing
+  unit counts and cached NAV values are preserved. NAV sync is manual; no
+  external NAV request runs on page load. Current values use cached units × NAV, and
+  holdings without units or a cached NAV fall back to invested amount. Open a
+  holding's NAV history on this page to fetch and cache its trend. Offline or
+  failed syncs keep the last saved NAV visible. NAV data may be delayed or
+  inaccurate; verify valuations in MyWealth.
 - **Monthly Plan:** enter salary estimates and add the categories you want to
   plan. Record actual salary receipts as credit transactions separately.
 - **Reminders:** add bills and recurring payments, then review their dates in

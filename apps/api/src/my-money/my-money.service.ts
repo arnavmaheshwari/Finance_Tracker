@@ -1,5 +1,85 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { MyMoneyRepository } from './my-money.repository';
+
+const MFAPI_BASE_URL = 'https://api.mfapi.in/mf';
+const NAV_HISTORY_CACHE_MS = 6 * 60 * 60 * 1000;
+
+type MfapiScheme = { schemeCode: number; schemeName: string };
+type MfapiNav = { date: string; nav: string };
+type MfapiResponse = {
+  status?: string;
+  meta?: { scheme_code?: number; scheme_name?: string };
+  data?: MfapiNav[];
+};
+
+const isMfapiScheme = (
+  value: unknown,
+): value is { schemeCode: unknown; schemeName: string } => {
+  if (typeof value !== 'object' || value === null) return false;
+  const scheme = value as { schemeCode?: unknown; schemeName?: unknown };
+  return (
+    Number.isSafeInteger(Number(scheme.schemeCode)) &&
+    Number(scheme.schemeCode) > 0 &&
+    typeof scheme.schemeName === 'string'
+  );
+};
+
+const parseMfapiSchemeCode = (value: string | null) => {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const schemeCode = Number(value);
+  return Number.isSafeInteger(schemeCode) && schemeCode > 0 ? schemeCode : null;
+};
+
+const hasAtMostFourDecimalPlaces = (value: number) =>
+  Number(value.toFixed(4)) === value;
+
+const mfapiDate = (value: string): Date | null => {
+  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
+  if (!match) return null;
+  const [, dayText, monthText, yearText] = match;
+  const day = Number(dayText);
+  const month = Number(monthText);
+  const year = Number(yearText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCDate() === day &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCFullYear() === year
+    ? date
+    : null;
+};
+
+const isoDate = (value: Date) => value.toISOString().slice(0, 10);
+
+const istDateKey = (date: Date) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: string) =>
+    parts.find((value) => value.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
+const validNavEntries = (data: MfapiNav[] = []) => {
+  const byDate = new Map<string, { nav: number; navDate: Date }>();
+  for (const entry of data) {
+    const nav = Number(entry.nav);
+    const navDate = mfapiDate(entry.date);
+    if (Number.isFinite(nav) && nav > 0 && navDate) {
+      byDate.set(isoDate(navDate), { nav, navDate });
+    }
+  }
+  return [...byDate.values()].sort(
+    (left, right) => left.navDate.getTime() - right.navDate.getTime(),
+  );
+};
 
 export interface FixedDepositUpdateInput {
   bank?: string;
@@ -17,8 +97,17 @@ export interface AccountTransferUpdateInput {
   description: string;
 }
 
+export interface MutualFundUpdateInput {
+  amount: number;
+  units?: number | null;
+  schemeCode?: number | null;
+  schemeName?: string | null;
+}
+
 @Injectable()
 export class MyMoneyService {
+  private readonly logger = new Logger(MyMoneyService.name);
+
   constructor(private readonly repository: MyMoneyRepository) {}
 
   async overview(userId: string) {
@@ -77,7 +166,12 @@ export class MyMoneyService {
         allAssets,
         netWorth: allAssets - creditCardDebt,
       },
-      funds,
+      funds: funds.map((fund) => ({
+        ...fund,
+        currentNav: fund.lastNav,
+        navDate: fund.lastNavDate,
+        lastNavSyncedAt: fund.navSyncedAt,
+      })),
       deposits,
       accounts,
       paymentSources,
@@ -87,11 +181,51 @@ export class MyMoneyService {
   }
 
   async createFund(userId: string, input: Record<string, unknown>) {
+    const amount = Number(input.amount);
+    const units =
+      input.units === undefined || input.units === null || input.units === ''
+        ? null
+        : Number(input.units);
+    const schemeCode =
+      input.schemeCode === undefined ||
+      input.schemeCode === null ||
+      input.schemeCode === ''
+        ? null
+        : Number(input.schemeCode);
+    if (!Number.isFinite(amount) || amount < 0) {
+      throw new BadRequestException('Invested amount must be zero or more');
+    }
+    if (
+      units !== null &&
+      (!Number.isFinite(units) ||
+        units < 0 ||
+        !hasAtMostFourDecimalPlaces(units))
+    ) {
+      throw new BadRequestException(
+        'Units must be zero or more with up to 4 decimal places',
+      );
+    }
+    if (
+      schemeCode !== null &&
+      (!Number.isSafeInteger(schemeCode) || schemeCode <= 0)
+    ) {
+      throw new BadRequestException('Choose a valid MFapi scheme');
+    }
+    if (schemeCode !== null && !String(input.schemeName || '').trim()) {
+      throw new BadRequestException(
+        'Choose a scheme from MFapi search results',
+      );
+    }
     return this.repository.createFund(userId, {
       name: String(input.name || '').trim(),
       folio: input.folio ? String(input.folio) : null,
       amc: input.amc ? String(input.amc) : null,
-      amount: Number(input.amount),
+      amount,
+      units,
+      schemeCode: schemeCode === null ? null : String(schemeCode),
+      schemeName: schemeCode
+        ? String(input.schemeName || '').trim() || null
+        : null,
       startedAt: new Date(String(input.startedAt)),
       sipEnabled: Boolean(input.sipEnabled),
       sipAmount: input.sipAmount ? Number(input.sipAmount) : null,
@@ -99,13 +233,193 @@ export class MyMoneyService {
     });
   }
 
-  async updateFund(userId: string, id: string, input: { amount: number }) {
+  async updateFund(userId: string, id: string, input: MutualFundUpdateInput) {
     if (!Number.isFinite(input.amount) || input.amount < 0) {
       throw new BadRequestException('Invested amount must be zero or more');
     }
+    if (
+      input.units !== undefined &&
+      input.units !== null &&
+      (!Number.isFinite(input.units) ||
+        input.units < 0 ||
+        !hasAtMostFourDecimalPlaces(input.units))
+    ) {
+      throw new BadRequestException(
+        'Units must be zero or more with up to 4 decimal places',
+      );
+    }
+    if (
+      input.schemeCode !== undefined &&
+      input.schemeCode !== null &&
+      (!Number.isSafeInteger(input.schemeCode) || input.schemeCode <= 0)
+    ) {
+      throw new BadRequestException('Choose a valid MFapi scheme');
+    }
+    if (
+      input.schemeCode !== undefined &&
+      input.schemeCode !== null &&
+      !input.schemeName?.trim()
+    ) {
+      throw new BadRequestException(
+        'Choose a scheme from MFapi search results',
+      );
+    }
     return this.repository.updateFund(userId, id, {
       amount: input.amount,
+      ...(input.units !== undefined ? { units: input.units } : {}),
+      ...(input.schemeCode !== undefined
+        ? {
+            schemeCode:
+              input.schemeCode === null ? null : String(input.schemeCode),
+            schemeName:
+              input.schemeCode === null ? null : input.schemeName?.trim(),
+          }
+        : {}),
     });
+  }
+
+  async searchFundSchemes(query: string): Promise<MfapiScheme[]> {
+    const normalized = query.trim();
+    if (normalized.length < 2 || normalized.length > 100) {
+      throw new BadRequestException(
+        'Enter between 2 and 100 characters to search fund schemes',
+      );
+    }
+
+    try {
+      const response = await this.requestMfapi<unknown>(
+        `/search?q=${encodeURIComponent(normalized)}`,
+      );
+      if (!Array.isArray(response)) {
+        throw new Error('MFapi returned an invalid scheme list');
+      }
+      return response
+        .filter(isMfapiScheme)
+        .slice(0, 30)
+        .map((scheme) => ({
+          schemeCode: Number(scheme.schemeCode),
+          schemeName: scheme.schemeName,
+        }));
+    } catch (error) {
+      this.logger.warn(
+        `MFapi scheme search failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      throw new BadGatewayException('MFapi scheme search is unavailable');
+    }
+  }
+
+  async syncFundNav(userId: string) {
+    const funds = await this.repository.funds(userId);
+    const results: Array<{
+      fundId: string;
+      status: 'synced' | 'unlinked' | 'failed';
+      navDate?: string;
+    }> = [];
+
+    for (let index = 0; index < funds.length; index += 4) {
+      const batch = await Promise.all(
+        funds.slice(index, index + 4).map(async (fund) => {
+          const schemeCode = parseMfapiSchemeCode(fund.schemeCode);
+          if (!schemeCode || !fund.schemeCode) {
+            return { fundId: fund.id, status: 'unlinked' as const };
+          }
+
+          let latest: { nav: number; navDate: Date };
+          try {
+            const response = await this.requestMfapi<MfapiResponse>(
+              `/${schemeCode}/latest`,
+            );
+            const latestEntries = validNavEntries(response.data || []);
+            const latestEntry = latestEntries[latestEntries.length - 1];
+            if (response.status !== 'SUCCESS' || !latestEntry) {
+              throw new Error('MFapi returned no valid NAV');
+            }
+            latest = latestEntry;
+          } catch (error) {
+            this.logger.warn(
+              `MFapi NAV sync failed for fund ${fund.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+            );
+            return { fundId: fund.id, status: 'failed' as const };
+          }
+
+          const syncedAt = new Date();
+          await this.repository.saveFundNav(userId, fund.id, {
+            schemeCode: fund.schemeCode,
+            nav: latest.nav,
+            navDate: latest.navDate,
+            syncedAt,
+          });
+          return {
+            fundId: fund.id,
+            status: 'synced' as const,
+            navDate: isoDate(latest.navDate),
+          };
+        }),
+      );
+      results.push(...batch);
+    }
+
+    return {
+      results,
+      syncedAt: new Date().toISOString(),
+    };
+  }
+
+  async fundNavHistory(userId: string, id: string, forceRefresh = false) {
+    const fund = await this.repository.findFund(userId, id);
+    if (!fund) throw new BadRequestException('Mutual fund not found');
+    const schemeCode = parseMfapiSchemeCode(fund.schemeCode);
+    const cached = await this.repository.fundNavHistory(userId, id);
+    const cacheIsFresh =
+      fund.historySyncedAt &&
+      Date.now() - fund.historySyncedAt.getTime() < NAV_HISTORY_CACHE_MS;
+    if (!forceRefresh && cached.length > 0 && (cacheIsFresh || !schemeCode)) {
+      return { history: cached, source: 'cache', unavailable: false };
+    }
+    if (!schemeCode || !fund.schemeCode) {
+      return { history: cached, source: 'cache', unavailable: true };
+    }
+
+    let history: Array<{ nav: number; navDate: Date }>;
+    try {
+      const startDate = isoDate(fund.startedAt);
+      const endDate = istDateKey(new Date());
+      const response = await this.requestMfapi<MfapiResponse>(
+        `/${schemeCode}?startDate=${startDate}&endDate=${endDate}`,
+      );
+      history = validNavEntries(response.data || []);
+      if (response.status !== 'SUCCESS' || history.length === 0) {
+        throw new Error('MFapi returned no NAV history');
+      }
+    } catch (error) {
+      this.logger.warn(
+        `MFapi NAV history failed for fund ${fund.id}: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return { history: cached, source: 'cache', unavailable: true };
+    }
+
+    await this.repository.replaceFundNavHistory(
+      userId,
+      id,
+      fund.schemeCode,
+      history,
+      new Date(),
+    );
+    return {
+      history,
+      source: 'mfapi',
+      unavailable: false,
+    };
+  }
+
+  private async requestMfapi<T>(path: string): Promise<T> {
+    const response = await fetch(`${MFAPI_BASE_URL}${path}`, {
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      throw new Error(`MFapi returned HTTP ${response.status}`);
+    }
+    return (await response.json()) as T;
   }
 
   async createDeposit(userId: string, input: Record<string, unknown>) {

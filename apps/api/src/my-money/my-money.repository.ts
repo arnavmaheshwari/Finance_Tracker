@@ -49,18 +49,146 @@ export class MyMoneyRepository {
     });
   }
 
-  async updateFund(userId: string, id: string, data: { amount: number }) {
-    const updated = await this.prisma.mutualFund.updateMany({
-      where: { id, userId, deletedAt: null },
-      data,
-    });
-    if (updated.count === 0)
-      throw new BadRequestException('Mutual fund not found');
-    const fund = await this.prisma.mutualFund.findFirst({
+  async findFund(userId: string, id: string) {
+    return this.prisma.mutualFund.findFirst({
       where: { id, userId, deletedAt: null },
     });
-    if (!fund) throw new BadRequestException('Mutual fund not found');
-    return fund;
+  }
+
+  async updateFund(
+    userId: string,
+    id: string,
+    data: Prisma.MutualFundUpdateManyMutationInput,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.mutualFund.findFirst({
+        where: { id, userId, deletedAt: null },
+      });
+      if (!existing) throw new BadRequestException('Mutual fund not found');
+
+      const nextSchemeCode =
+        typeof data.schemeCode === 'string' || data.schemeCode === null
+          ? data.schemeCode
+          : existing.schemeCode;
+      const schemeChanged =
+        data.schemeCode !== undefined && nextSchemeCode !== existing.schemeCode;
+      const updated = await tx.mutualFund.updateMany({
+        where: { id, userId, deletedAt: null },
+        data: schemeChanged
+          ? {
+              ...data,
+              lastNav: null,
+              lastNavDate: null,
+              navSyncedAt: null,
+              historySyncedAt: null,
+            }
+          : data,
+      });
+      if (updated.count === 0)
+        throw new BadRequestException('Mutual fund not found');
+
+      if (schemeChanged) {
+        await tx.mutualFundNavHistory.deleteMany({
+          where: { userId, fundId: id },
+        });
+      }
+
+      const fund = await tx.mutualFund.findFirst({
+        where: { id, userId, deletedAt: null },
+      });
+      if (!fund) throw new BadRequestException('Mutual fund not found');
+      return fund;
+    });
+  }
+
+  async saveFundNav(
+    userId: string,
+    id: string,
+    input: {
+      schemeCode: string;
+      nav: number;
+      navDate: Date;
+      syncedAt: Date;
+    },
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.mutualFund.updateMany({
+        where: {
+          id,
+          userId,
+          deletedAt: null,
+          schemeCode: input.schemeCode,
+        },
+        data: {
+          lastNav: input.nav,
+          lastNavDate: input.navDate,
+          navSyncedAt: input.syncedAt,
+        },
+      });
+      if (updated.count === 0)
+        throw new BadRequestException('Mutual fund not found');
+
+      await tx.mutualFundNavHistory.upsert({
+        where: {
+          fundId_navDate: { fundId: id, navDate: input.navDate },
+        },
+        create: {
+          userId,
+          fundId: id,
+          nav: input.nav,
+          navDate: input.navDate,
+          syncedAt: input.syncedAt,
+        },
+        update: { nav: input.nav, syncedAt: input.syncedAt },
+      });
+    });
+  }
+
+  fundNavHistory(userId: string, fundId: string) {
+    return this.prisma.mutualFundNavHistory.findMany({
+      where: { userId, fundId },
+      orderBy: { navDate: 'asc' },
+    });
+  }
+
+  async replaceFundNavHistory(
+    userId: string,
+    fundId: string,
+    schemeCode: string,
+    entries: Array<{ nav: number; navDate: Date }>,
+    syncedAt: Date,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const fund = await tx.mutualFund.findFirst({
+        where: {
+          id: fundId,
+          userId,
+          schemeCode,
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (!fund) throw new BadRequestException('Mutual fund not found');
+
+      await tx.mutualFundNavHistory.deleteMany({
+        where: { userId, fundId },
+      });
+      await tx.mutualFundNavHistory.createMany({
+        data: entries.map((entry) => ({
+          userId,
+          fundId,
+          nav: entry.nav,
+          navDate: entry.navDate,
+          syncedAt,
+        })),
+      });
+      const updated = await tx.mutualFund.updateMany({
+        where: { id: fundId, userId, schemeCode, deletedAt: null },
+        data: { historySyncedAt: syncedAt },
+      });
+      if (updated.count === 0)
+        throw new BadRequestException('Mutual fund not found');
+    });
   }
 
   createDeposit(userId: string, data: Record<string, unknown>) {

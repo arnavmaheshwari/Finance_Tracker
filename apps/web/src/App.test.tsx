@@ -7,6 +7,7 @@ import {
   formatInsightAmounts,
   groupTransactionRows,
   matchesTransactionFilters,
+  mutualFundCurrentValue,
   transactionSpendingTotals,
 } from './App';
 
@@ -24,6 +25,33 @@ describe('App', () => {
     ).toBe(
       'Spent ₹12,50,000.00 and ₹8,000.00; balance ₹1,23,456.78; ₹2,500.00.',
     );
+  });
+
+  it('calculates mutual fund value from cached units and NAV', () => {
+    expect(
+      mutualFundCurrentValue({
+        amount: '10000.00',
+        units: '12.5',
+        currentNav: '125.25',
+      }),
+    ).toBe(1565.625);
+  });
+
+  it('falls back to invested amount when cached NAV or units are missing', () => {
+    expect(
+      mutualFundCurrentValue({
+        amount: '10000.00',
+        units: null,
+        currentNav: '125.25',
+      }),
+    ).toBe(10000);
+    expect(
+      mutualFundCurrentValue({
+        amount: 5000,
+        units: '10',
+        currentNav: null,
+      }),
+    ).toBe(5000);
   });
 
   it('breaks dashboard liquid balances into savings, cash, and Pluxee only', () => {

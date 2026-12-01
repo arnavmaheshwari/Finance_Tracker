@@ -120,6 +120,30 @@ const indianNumber = (value: number | string) =>
   );
 const currencyAxis = (value: number | string) => `₹${indianNumber(value)}`;
 
+export type MutualFundValuation = {
+  amount: number | string;
+  units?: number | string | null;
+  currentNav?: number | string | null;
+};
+
+export const mutualFundCurrentValue = (fund: MutualFundValuation) => {
+  const units =
+    fund.units === null || fund.units === undefined ? null : Number(fund.units);
+  const nav =
+    fund.currentNav === null || fund.currentNav === undefined
+      ? null
+      : Number(fund.currentNav);
+  if (
+    units === null ||
+    nav === null ||
+    !Number.isFinite(units) ||
+    !Number.isFinite(nav)
+  ) {
+    return Number(fund.amount) || 0;
+  }
+  return units * nav;
+};
+
 export const formatInsightAmounts = (text: string) => {
   const formatAmount = (_match: string, amount: string) =>
     currency(Number(amount.replace(/,/g, '')));
@@ -4551,6 +4575,116 @@ function RemindersPage({ token }: { token: string }) {
   );
 }
 
+type FundSchemeOption = { schemeCode: number; schemeName: string };
+
+function FundSchemePicker({
+  token,
+  initialQuery,
+  currentScheme,
+  onChange,
+}: {
+  token: string;
+  initialQuery: string;
+  currentScheme: FundSchemeOption | null;
+  onChange: (scheme: FundSchemeOption | null) => void;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [results, setResults] = useState<FundSchemeOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [queryEdited, setQueryEdited] = useState(false);
+  useEffect(() => {
+    if (!queryEdited) setQuery(initialQuery);
+  }, [initialQuery, queryEdited]);
+
+  const search = async () => {
+    if (query.trim().length < 2) {
+      setError('Enter at least 2 characters to search MFapi.in.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const schemes = await api<FundSchemeOption[]>(
+        token,
+        `/api/my-money/funds/schemes?q=${encodeURIComponent(query.trim())}`,
+      );
+      setResults(schemes);
+      if (schemes.length === 0) setError('No matching schemes found.');
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not search MFapi.in schemes',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="fund-scheme-picker">
+      <label>
+        Search and select the exact MFapi.in scheme
+        <div className="fund-scheme-search">
+          <input
+            value={query}
+            onChange={(event) => {
+              setQueryEdited(true);
+              setQuery(event.target.value);
+              setResults([]);
+              setError('');
+            }}
+            placeholder="Fund name, plan, and option"
+          />
+          <button
+            className="secondary-button"
+            type="button"
+            disabled={loading || query.trim().length < 2}
+            onClick={() => void search()}
+          >
+            {loading ? 'Searching…' : 'Search'}
+          </button>
+        </div>
+      </label>
+      {currentScheme && (
+        <div className="fund-scheme-selected">
+          <span>
+            Linked: {currentScheme.schemeName} · Code {currentScheme.schemeCode}
+          </span>
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => onChange(null)}
+          >
+            Unlink
+          </button>
+        </div>
+      )}
+      {error && <small className="fund-scheme-message">{error}</small>}
+      {results.length > 0 && (
+        <div className="fund-scheme-results" role="listbox">
+          {results.map((scheme) => (
+            <button
+              key={scheme.schemeCode}
+              type="button"
+              role="option"
+              aria-selected={currentScheme?.schemeCode === scheme.schemeCode}
+              onClick={() => {
+                onChange(scheme);
+                setQuery(scheme.schemeName);
+                setResults([]);
+                setError('');
+              }}
+            >
+              <strong>{scheme.schemeName}</strong>
+              <small>Scheme code {scheme.schemeCode}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MyMoneyPage({ token }: { token: string }) {
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
@@ -4559,6 +4693,9 @@ function MyMoneyPage({ token }: { token: string }) {
   const [form, setForm] = useState<Record<string, string>>({});
   const [editingFund, setEditingFund] = useState<any>();
   const [fundAmount, setFundAmount] = useState('');
+  const [fundUnits, setFundUnits] = useState('');
+  const [editingFundScheme, setEditingFundScheme] =
+    useState<FundSchemeOption | null>(null);
   const [editingCash, setEditingCash] = useState<Source>();
   const [cashBalance, setCashBalance] = useState('');
   const [editingDeposit, setEditingDeposit] = useState<any>();
@@ -4571,10 +4708,18 @@ function MyMoneyPage({ token }: { token: string }) {
   const [transferOpen, setTransferOpen] = useState(false);
   const [transfer, setTransfer] = useState<Record<string, string>>({});
   const [editingTransfer, setEditingTransfer] = useState<any>();
+  const [showCurrentFundValue, setShowCurrentFundValue] = useState(false);
+  const [syncingFundNav, setSyncingFundNav] = useState(false);
+  const [fundNavNotice, setFundNavNotice] = useState('');
+  const [fundHistory, setFundHistory] = useState<Record<string, any>>({});
+  const [historyFundId, setHistoryFundId] = useState('');
+  const [loadingHistoryId, setLoadingHistoryId] = useState('');
   const refresh = () =>
     api<any>(token, '/api/my-money')
       .then(setData)
-      .catch((e) => setError(e.message));
+      .catch((e) =>
+        setError(e instanceof Error ? e.message : 'Could not load My Money'),
+      );
   useEffect(() => {
     void refresh();
   }, [token]);
@@ -4586,15 +4731,23 @@ function MyMoneyPage({ token }: { token: string }) {
         : kind === 'deposit'
           ? '/deposits'
           : '/accounts';
-    const body = {
-      ...form,
-      amount: Number(form.amount),
-      principal: Number(form.principal),
-      interestRate: Number(form.interestRate),
-      maturityAmount: Number(form.maturityAmount),
-      currentBalance: Number(form.currentBalance),
-      minimumBalance: Number(form.minimumBalance),
-    };
+    const body =
+      kind === 'fund'
+        ? {
+            ...form,
+            amount: Number(form.amount),
+            units: form.units ? Number(form.units) : null,
+            schemeCode: form.schemeCode ? Number(form.schemeCode) : null,
+            schemeName: form.schemeName || null,
+          }
+        : {
+            ...form,
+            principal: Number(form.principal),
+            interestRate: Number(form.interestRate),
+            maturityAmount: Number(form.maturityAmount),
+            currentBalance: Number(form.currentBalance),
+            minimumBalance: Number(form.minimumBalance),
+          };
     try {
       await api(token, `/api/my-money${endpoint}`, {
         method: 'POST',
@@ -4656,19 +4809,135 @@ function MyMoneyPage({ token }: { token: string }) {
       setError(e instanceof Error ? e.message : 'Could not cancel transfer');
     }
   };
-  const updateFundAmount = async (e: React.FormEvent) => {
+  const updateFundHolding = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await api(token, `/api/my-money/funds/${editingFund.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ amount: Number(fundAmount) }),
+        body: JSON.stringify({
+          amount: Number(fundAmount),
+          units: fundUnits ? Number(fundUnits) : null,
+          schemeCode: editingFundScheme?.schemeCode ?? null,
+          schemeName: editingFundScheme?.schemeName ?? null,
+        }),
       });
       setEditingFund(undefined);
       setFundAmount('');
+      setFundUnits('');
+      setEditingFundScheme(null);
+      setFundHistory({});
+      setHistoryFundId('');
+      setFundNavNotice('');
       setError('');
-      refresh();
+      await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not update fund amount');
+      setError(
+        e instanceof Error ? e.message : 'Could not update fund holding',
+      );
+    }
+  };
+  const cachedNavSummary = (offlineMode = true) => {
+    const prefix = offlineMode ? 'Offline mode — ' : '';
+    const cachedFunds = (data?.funds || []).filter(
+      (fund: any) =>
+        fund.currentNav != null && fund.navDate && fund.lastNavSyncedAt,
+    );
+    if (cachedFunds.length === 0) {
+      return `${prefix}No cached NAV is available yet. Invested amounts are shown until a sync succeeds.`;
+    }
+    const latestNav = cachedFunds.reduce((latest: any, fund: any) =>
+      new Date(fund.navDate) > new Date(latest.navDate) ? fund : latest,
+    );
+    const latestSync = cachedFunds.reduce((latest: any, fund: any) =>
+      new Date(fund.lastNavSyncedAt) > new Date(latest.lastNavSyncedAt)
+        ? fund
+        : latest,
+    );
+    const days = Math.max(
+      0,
+      Math.floor(
+        (Date.now() - new Date(latestSync.lastNavSyncedAt).getTime()) /
+          86_400_000,
+      ),
+    );
+    const age =
+      days === 0 ? 'today' : `${days} day${days === 1 ? '' : 's'} ago`;
+    return `${prefix}Showing cached values from NAV date ${formatDateInIst(latestNav.navDate)} (last synced ${age}).`;
+  };
+  const syncFundNav = async () => {
+    if (!navigator.onLine) {
+      setFundNavNotice(
+        `This device is not connected to the internet. ${cachedNavSummary()}`,
+      );
+      return;
+    }
+    setSyncingFundNav(true);
+    setFundNavNotice('');
+    try {
+      const { results } = await api<{
+        results: Array<{ fundId: string; status: string }>;
+      }>(token, '/api/my-money/funds/sync-nav', { method: 'POST' });
+      await refresh();
+      const synced = results.filter((result) => result.status === 'synced');
+      const failed = results.filter((result) => result.status === 'failed');
+      const unlinked = results.filter((result) => result.status === 'unlinked');
+      if (synced.length === 0 && failed.length > 0) {
+        setFundNavNotice(
+          `MFapi.in could not be reached. ${cachedNavSummary()}`,
+        );
+      } else if (synced.length === 0 && unlinked.length > 0) {
+        setFundNavNotice(
+          'Link each holding to its exact MFapi.in scheme before syncing NAVs.',
+        );
+      } else if (failed.length > 0 || unlinked.length > 0) {
+        setFundNavNotice(
+          `Synced ${synced.length} fund${synced.length === 1 ? '' : 's'}; ${failed.length + unlinked.length} need attention. ${cachedNavSummary(false)}`,
+        );
+      } else {
+        setFundNavNotice(
+          `NAV values synced from MFapi.in for ${synced.length} fund${synced.length === 1 ? '' : 's'}.`,
+        );
+      }
+    } catch (e) {
+      const failure =
+        e instanceof TypeError
+          ? 'The Finance Tracker API could not be reached'
+          : `NAV sync failed${e instanceof Error ? `: ${e.message}` : ''}`;
+      setFundNavNotice(`${failure}. ${cachedNavSummary()}`);
+    } finally {
+      setSyncingFundNav(false);
+    }
+  };
+  const toggleFundHistory = async (fund: any, forceRefresh = false) => {
+    if (historyFundId === fund.id && !forceRefresh) {
+      setHistoryFundId('');
+      return;
+    }
+    if (!fund.schemeCode) return;
+    if (fundHistory[fund.id] && !forceRefresh) {
+      setHistoryFundId(fund.id);
+      return;
+    }
+    setLoadingHistoryId(fund.id);
+    try {
+      const result = await api<any>(
+        token,
+        `/api/my-money/funds/${fund.id}/nav-history${forceRefresh ? '?refresh=true' : ''}`,
+      );
+      setFundHistory((existing) => ({ ...existing, [fund.id]: result }));
+      setHistoryFundId(fund.id);
+    } catch (e) {
+      setFundHistory((existing) => ({
+        ...existing,
+        [fund.id]: {
+          ...(existing[fund.id] || {}),
+          unavailable: true,
+          error: e instanceof Error ? e.message : 'Could not load NAV history',
+        },
+      }));
+      setHistoryFundId(fund.id);
+    } finally {
+      setLoadingHistoryId('');
     }
   };
   const updateCashBalance = async (e: React.FormEvent) => {
@@ -4745,6 +5014,18 @@ function MyMoneyPage({ token }: { token: string }) {
   const otherSources = paymentSources.filter(
     (source) => !['CASH', 'PREPAID_CARD', 'CREDIT_CARD'].includes(source.type),
   );
+  const funds: any[] = data?.funds || [];
+  const investedFundTotal = funds.reduce(
+    (total, fund) => total + Number(fund.amount || 0),
+    0,
+  );
+  const currentFundTotal = funds.reduce(
+    (total, fund) => total + mutualFundCurrentValue(fund),
+    0,
+  );
+  const fundsWithoutCurrentNav = funds.filter(
+    (fund) => fund.units == null || fund.currentNav == null,
+  ).length;
   const paymentSourceRows = (sources: Source[]) =>
     sources.length ? (
       sources.map((source) => {
@@ -4830,11 +5111,42 @@ function MyMoneyPage({ token }: { token: string }) {
       ) : (
         <>
           <div className="stats-grid">
-            <Stat
-              label="Mutual funds"
-              value={currency(data.totals.mutualFunds)}
-              tone="violet"
-            />
+            <section className="stat-card violet mutual-fund-stat">
+              <p>
+                Mutual funds ·{' '}
+                {showCurrentFundValue ? 'Current value' : 'Invested'}
+              </p>
+              <h2>
+                {currency(
+                  showCurrentFundValue ? currentFundTotal : investedFundTotal,
+                )}
+              </h2>
+              <button
+                className="text-button mutual-fund-value-toggle"
+                type="button"
+                disabled={syncingFundNav || funds.length === 0}
+                aria-pressed={showCurrentFundValue}
+                onClick={() => {
+                  if (showCurrentFundValue) {
+                    setShowCurrentFundValue(false);
+                  } else {
+                    setShowCurrentFundValue(true);
+                    void syncFundNav();
+                  }
+                }}
+              >
+                {showCurrentFundValue
+                  ? 'Show invested amount'
+                  : 'Sync & show current value'}
+              </button>
+              {showCurrentFundValue && fundsWithoutCurrentNav > 0 && (
+                <small>
+                  Invested amount is used for {fundsWithoutCurrentNav} fund
+                  {fundsWithoutCurrentNav === 1 ? '' : 's'} without a synced NAV
+                  or units.
+                </small>
+              )}
+            </section>
             <Stat
               label="Fixed deposits"
               value={currency(data.totals.fixedDeposits)}
@@ -5002,33 +5314,250 @@ function MyMoneyPage({ token }: { token: string }) {
               </section>
             )}
             <section className="panel">
-              <h2>Mutual funds</h2>
-              {data.funds.length ? (
-                data.funds.map((f: any) => (
-                  <div className="asset-row fund-row" key={f.id}>
-                    <div>
-                      <strong>{f.name}</strong>
-                      <p>
-                        {f.amc || 'Mutual fund'}
-                        {f.folio ? ` · Folio ${f.folio}` : ''}
-                      </p>
-                    </div>
-                    <div className="asset-row-actions">
-                      <b>{currency(f.amount)}</b>
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        onClick={() => {
-                          setEditingFund(f);
-                          setFundAmount(String(f.amount));
-                          setError('');
-                        }}
-                      >
-                        Update amount
-                      </button>
-                    </div>
-                  </div>
-                ))
+              <div className="fund-panel-header">
+                <div>
+                  <h2>Mutual funds</h2>
+                  <p>Sync NAVs only when you choose to.</p>
+                </div>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={syncingFundNav || funds.length === 0}
+                  onClick={() => void syncFundNav()}
+                >
+                  {syncingFundNav ? 'Syncing NAVs…' : 'Sync latest NAVs'}
+                </button>
+              </div>
+              {fundNavNotice && (
+                <p className="fund-nav-notice" role="status">
+                  {fundNavNotice}
+                </p>
+              )}
+              <p className="fund-disclaimer">
+                For confirmation, please refer to the MyWealth app. NAVs may be
+                delayed, and these calculations may be inaccurate.
+              </p>
+              {funds.length ? (
+                funds.map((f: any) => {
+                  const hasCurrentNav = f.units != null && f.currentNav != null;
+                  const fundValue = mutualFundCurrentValue(f);
+                  const history = fundHistory[f.id]?.history || [];
+                  const chartHistory = history.map((point: any) => ({
+                    date: dateKey(point.navDate),
+                    nav: Number(point.nav),
+                  }));
+                  return (
+                    <Fragment key={f.id}>
+                      <div className="asset-row fund-row">
+                        <div className="fund-row-details">
+                          <strong>{f.name}</strong>
+                          <p>
+                            {f.schemeName || f.amc || 'Mutual fund'}
+                            {f.startedAt
+                              ? ` · Started ${formatDateInIst(f.startedAt)}`
+                              : ''}
+                            {f.folio ? ` · Folio ${f.folio}` : ''}
+                          </p>
+                          <p>
+                            Invested {currency(f.amount)} · Units{' '}
+                            {f.units == null
+                              ? 'not entered'
+                              : Number(f.units).toLocaleString('en-IN', {
+                                  maximumFractionDigits: 8,
+                                })}
+                          </p>
+                          {hasCurrentNav && showCurrentFundValue ? (
+                            <p>
+                              NAV {currency(f.currentNav)} on{' '}
+                              {formatDateInIst(f.navDate)}
+                              {f.lastNavSyncedAt
+                                ? ` · Synced ${formatDateInIst(f.lastNavSyncedAt)}`
+                                : ''}
+                            </p>
+                          ) : f.navDate && f.lastNavSyncedAt ? (
+                            <p>
+                              NAV cached for {formatDateInIst(f.navDate)} · Last
+                              synced {formatDateInIst(f.lastNavSyncedAt)}
+                            </p>
+                          ) : (
+                            <small>
+                              {f.currentNav == null
+                                ? 'No cached NAV yet; invested amount is shown as the fallback value.'
+                                : 'Units are not entered; invested amount is shown as the fallback value.'}
+                            </small>
+                          )}
+                        </div>
+                        <div className="asset-row-actions fund-row-actions">
+                          <b>
+                            {currency(
+                              showCurrentFundValue
+                                ? fundValue
+                                : Number(f.amount),
+                            )}
+                          </b>
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                              setEditingFund(f);
+                              setFundAmount(String(f.amount));
+                              setFundUnits(
+                                f.units == null ? '' : String(f.units),
+                              );
+                              setEditingFundScheme(
+                                f.schemeCode && f.schemeName
+                                  ? {
+                                      schemeCode: Number(f.schemeCode),
+                                      schemeName: f.schemeName,
+                                    }
+                                  : null,
+                              );
+                              setError('');
+                            }}
+                          >
+                            {f.schemeCode ? 'Update holding' : 'Link scheme'}
+                          </button>
+                          {f.schemeCode && (
+                            <button
+                              className="text-button"
+                              type="button"
+                              disabled={loadingHistoryId === f.id}
+                              aria-expanded={historyFundId === f.id}
+                              onClick={() => void toggleFundHistory(f)}
+                            >
+                              {loadingHistoryId === f.id
+                                ? 'Loading history…'
+                                : historyFundId === f.id
+                                  ? 'Hide NAV history'
+                                  : 'View NAV history'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {historyFundId === f.id && (
+                        <div className="fund-history-panel">
+                          <div className="fund-history-heading">
+                            <div>
+                              <h3>NAV history · {f.name}</h3>
+                              <p>
+                                Historical NAV per unit from MFapi.in. Portfolio
+                                units can change as you invest more.
+                              </p>
+                            </div>
+                            <button
+                              className="text-button"
+                              type="button"
+                              disabled={loadingHistoryId === f.id}
+                              onClick={() => void toggleFundHistory(f, true)}
+                            >
+                              Refresh history
+                            </button>
+                          </div>
+                          {fundHistory[f.id]?.unavailable && (
+                            <p className="fund-nav-notice" role="status">
+                              MFapi.in could not be reached. Showing saved NAV
+                              history where available.
+                            </p>
+                          )}
+                          {fundHistory[f.id]?.source === 'cache' &&
+                            !fundHistory[f.id]?.unavailable && (
+                              <p className="fund-history-source">
+                                Showing locally cached NAV history.
+                              </p>
+                            )}
+                          {fundHistory[f.id]?.error && (
+                            <p className="fund-scheme-message" role="alert">
+                              {fundHistory[f.id].error}
+                            </p>
+                          )}
+                          {chartHistory.length > 0 ? (
+                            <>
+                              <div className="chart fund-history-chart">
+                                <ResponsiveContainer>
+                                  <LineChart data={chartHistory}>
+                                    <XAxis
+                                      dataKey="date"
+                                      tickFormatter={(value: string) =>
+                                        value.slice(0, 7)
+                                      }
+                                      minTickGap={32}
+                                    />
+                                    <YAxis
+                                      width={80}
+                                      tickFormatter={currencyAxis}
+                                    />
+                                    <Tooltip
+                                      labelFormatter={(value) =>
+                                        formatDateInIst(String(value))
+                                      }
+                                      formatter={(value) => currency(value)}
+                                    />
+                                    <Line
+                                      type="monotone"
+                                      dataKey="nav"
+                                      name="NAV"
+                                      stroke="#7c3aed"
+                                      strokeWidth={2}
+                                      dot={chartHistory.length === 1}
+                                      activeDot={{ r: 4 }}
+                                    />
+                                  </LineChart>
+                                </ResponsiveContainer>
+                              </div>
+                              <div className="table-wrap fund-history-table">
+                                <table>
+                                  <thead>
+                                    <tr>
+                                      <th>NAV date</th>
+                                      <th className="right">NAV / unit</th>
+                                      <th className="right">Change</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {[...chartHistory]
+                                      .reverse()
+                                      .map(
+                                        (
+                                          point: any,
+                                          index: number,
+                                          rows: any[],
+                                        ) => {
+                                          const prior = rows[index + 1];
+                                          const change = prior
+                                            ? point.nav - prior.nav
+                                            : null;
+                                          return (
+                                            <tr key={point.date}>
+                                              <td>
+                                                {formatDateInIst(point.date)}
+                                              </td>
+                                              <td className="right">
+                                                {currency(point.nav)}
+                                              </td>
+                                              <td className="right">
+                                                {change === null
+                                                  ? '—'
+                                                  : `${change >= 0 ? '+' : ''}${currency(change)}`}
+                                              </td>
+                                            </tr>
+                                          );
+                                        },
+                                      )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </>
+                          ) : (
+                            <EmptyState
+                              title="No cached NAV history"
+                              detail="Connect to the internet and refresh this history to load the fund's NAV trend."
+                            />
+                          )}
+                        </div>
+                      )}
+                    </Fragment>
+                  );
+                })
               ) : (
                 <EmptyState
                   title="No funds"
@@ -5427,16 +5956,52 @@ function MyMoneyPage({ token }: { token: string }) {
                       }
                     />
                   </label>
+                  <FundSchemePicker
+                    token={token}
+                    initialQuery={form.name || ''}
+                    currentScheme={
+                      form.schemeCode && form.schemeName
+                        ? {
+                            schemeCode: Number(form.schemeCode),
+                            schemeName: form.schemeName,
+                          }
+                        : null
+                    }
+                    onChange={(scheme) =>
+                      setForm({
+                        ...form,
+                        schemeCode: scheme ? String(scheme.schemeCode) : '',
+                        schemeName: scheme?.schemeName || '',
+                      })
+                    }
+                  />
                   <label>
-                    Amount (INR, ₹)
+                    Total invested amount (INR, ₹)
                     <input
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={form.amount || ''}
                       onChange={(e) =>
                         setForm({ ...form, amount: e.target.value })
                       }
                       required
                     />
+                  </label>
+                  <label>
+                    Units held
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={form.units || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, units: e.target.value })
+                      }
+                    />
+                    <small>
+                      Used with the latest NAV to calculate current value.
+                    </small>
                   </label>
                   <label>
                     Started at
@@ -5462,11 +6027,14 @@ function MyMoneyPage({ token }: { token: string }) {
         <div className="modal-backdrop">
           <section className="modal">
             <div className="modal-header">
-              <h2>Update invested amount</h2>
+              <h2>Update mutual fund holding</h2>
               <button
                 className="icon-button"
                 type="button"
-                onClick={() => setEditingFund(undefined)}
+                onClick={() => {
+                  setEditingFund(undefined);
+                  setEditingFundScheme(null);
+                }}
               >
                 ×
               </button>
@@ -5475,10 +6043,23 @@ function MyMoneyPage({ token }: { token: string }) {
               {editingFund.name} · Folio {editingFund.folio || 'not set'}
             </p>
             <p>
-              Enter the new cumulative amount invested after your latest
-              contribution. This is not a live NAV or market valuation.
+              After each contribution, update the cumulative invested amount and
+              total units held. Current value is calculated from units × cached
+              NAV.
             </p>
-            <form className="form-grid" onSubmit={updateFundAmount}>
+            <form className="form-grid" onSubmit={updateFundHolding}>
+              <FundSchemePicker
+                key={editingFund.id}
+                token={token}
+                initialQuery={editingFund.schemeName || editingFund.name}
+                currentScheme={editingFundScheme}
+                onChange={(scheme) => {
+                  if (scheme?.schemeCode !== editingFundScheme?.schemeCode) {
+                    setFundUnits('');
+                  }
+                  setEditingFundScheme(scheme);
+                }}
+              />
               <label>
                 Total invested amount (INR, ₹)
                 <input
@@ -5490,8 +6071,18 @@ function MyMoneyPage({ token }: { token: string }) {
                   required
                 />
               </label>
+              <label>
+                Total units held
+                <input
+                  type="number"
+                  min="0"
+                  step="0.0001"
+                  value={fundUnits}
+                  onChange={(e) => setFundUnits(e.target.value)}
+                />
+              </label>
               <button className="primary-button wide" type="submit">
-                Save amount
+                Save holding
               </button>
             </form>
           </section>

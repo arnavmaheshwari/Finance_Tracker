@@ -114,22 +114,43 @@ model Reminder {
 }
 
 model MutualFund {
-  id         String    @id @default(cuid())
-  userId     String
-  name       String
-  folio      String?
-  amc        String?
-  amount     Decimal   @db.Decimal(18, 2)
-  startedAt  DateTime
-  sipEnabled Boolean   @default(false)
-  sipAmount  Decimal?  @db.Decimal(18, 2)
-  sipDate    Int?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-  deletedAt  DateTime?
+  id              String                 @id @default(cuid())
+  userId          String
+  name            String
+  folio           String?
+  amc             String?
+  amount          Decimal                @db.Decimal(18, 2)
+  units           Decimal?               @db.Decimal(18, 4)
+  schemeCode      String?
+  schemeName      String?
+  lastNav         Decimal?               @db.Decimal(18, 4)
+  lastNavDate     DateTime?
+  navSyncedAt     DateTime?
+  historySyncedAt DateTime?
+  startedAt       DateTime
+  sipEnabled      Boolean                @default(false)
+  sipAmount       Decimal?               @db.Decimal(18, 2)
+  sipDate         Int?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  deletedAt       DateTime?
+  navHistory      MutualFundNavHistory[]
 
   @@index([userId])
   @@index([startedAt])
+}
+
+model MutualFundNavHistory {
+  id       String     @id @default(cuid())
+  userId   String
+  fundId   String
+  nav      Decimal    @db.Decimal(18, 8)
+  navDate  DateTime
+  syncedAt DateTime   @default(now())
+  fund     MutualFund @relation(fields: [fundId], references: [id], onDelete: Cascade)
+
+  @@unique([fundId, navDate])
+  @@index([userId, fundId, navDate])
 }
 
 model FixedDeposit {

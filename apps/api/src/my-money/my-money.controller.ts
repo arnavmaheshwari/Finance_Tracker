@@ -5,11 +5,16 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { FixedDepositUpdateInput, MyMoneyService } from './my-money.service';
+import {
+  FixedDepositUpdateInput,
+  MutualFundUpdateInput,
+  MyMoneyService,
+} from './my-money.service';
 
 @Controller('api/my-money')
 @UseGuards(JwtAuthGuard)
@@ -29,11 +34,30 @@ export class MyMoneyController {
     return this.service.createFund(req.user.sub, body);
   }
 
+  @Get('funds/schemes')
+  searchFundSchemes(@Query('q') query = '') {
+    return this.service.searchFundSchemes(query);
+  }
+
+  @Post('funds/sync-nav')
+  syncFundNav(@Req() req: { user: { sub: string } }) {
+    return this.service.syncFundNav(req.user.sub);
+  }
+
+  @Get('funds/:id/nav-history')
+  fundNavHistory(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Query('refresh') refresh?: string,
+  ) {
+    return this.service.fundNavHistory(req.user.sub, id, refresh === 'true');
+  }
+
   @Patch('funds/:id')
   updateFund(
     @Req() req: { user: { sub: string } },
     @Param('id') id: string,
-    @Body() body: { amount: number },
+    @Body() body: MutualFundUpdateInput,
   ) {
     return this.service.updateFund(req.user.sub, id, body);
   }

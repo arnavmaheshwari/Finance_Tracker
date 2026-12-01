@@ -1,6 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MyMoneyService } from './my-money.service';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('MyMoneyService', () => {
   it('returns low-balance alerts for per-bank thresholds', async () => {
@@ -48,6 +52,36 @@ describe('MyMoneyService', () => {
         allAssets: 1250,
         netWorth: 1150,
       },
+    });
+  });
+
+  it('exposes cached NAV fields while retaining the existing fund values', async () => {
+    const storedFund = {
+      id: 'fund-1',
+      amount: '1000.00',
+      units: '12.5000',
+      schemeCode: '12345',
+      lastNav: '80.2500',
+      lastNavDate: new Date('2026-11-28T00:00:00.000Z'),
+      navSyncedAt: new Date('2026-11-29T00:00:00.000Z'),
+    };
+    const service = new MyMoneyService({
+      funds: vi.fn(async () => [storedFund]),
+      deposits: vi.fn(async () => []),
+      accounts: vi.fn(async () => []),
+      trackedSources: vi.fn(async () => []),
+      transferHistory: vi.fn(async () => []),
+    } as never);
+
+    await expect(service.overview('user-a')).resolves.toMatchObject({
+      funds: [
+        {
+          ...storedFund,
+          currentNav: storedFund.lastNav,
+          navDate: storedFund.lastNavDate,
+          lastNavSyncedAt: storedFund.navSyncedAt,
+        },
+      ],
     });
   });
 
@@ -168,6 +202,190 @@ describe('MyMoneyService', () => {
       service.updateFund('user-a', 'fund-1', { amount: -1 }),
     ).rejects.toThrow('Invested amount must be zero or more');
     expect(repository.updateFund).not.toHaveBeenCalled();
+  });
+
+  it('rejects units that exceed the database precision', async () => {
+    const repository = { updateFund: vi.fn() };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateFund('user-a', 'fund-1', {
+        amount: 125000,
+        units: 1.23456,
+      }),
+    ).rejects.toThrow('up to 4 decimal places');
+    expect(repository.updateFund).not.toHaveBeenCalled();
+  });
+
+  it('syncs and persists the latest MFapi NAV for linked funds', async () => {
+    const repository = {
+      funds: vi.fn(async () => [
+        { id: 'fund-1', schemeCode: '12345' },
+        { id: 'fund-2', schemeCode: null },
+      ]),
+      saveFundNav: vi.fn(async () => undefined),
+    };
+    const fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'SUCCESS',
+        data: [{ date: '28-11-2026', nav: '12.34560000' }],
+      }),
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.syncFundNav('user-a')).resolves.toMatchObject({
+      results: [
+        { fundId: 'fund-1', status: 'synced', navDate: '2026-11-28' },
+        { fundId: 'fund-2', status: 'unlinked' },
+      ],
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.mfapi.in/mf/12345/latest',
+      expect.objectContaining({ signal: expect.anything() }),
+    );
+    expect(repository.saveFundNav).toHaveBeenCalledWith(
+      'user-a',
+      'fund-1',
+      expect.objectContaining({
+        nav: 12.3456,
+        navDate: new Date('2026-11-28T00:00:00.000Z'),
+      }),
+    );
+  });
+
+  it('returns a failed sync status while preserving cached NAV data', async () => {
+    const repository = {
+      funds: vi.fn(async () => [{ id: 'fund-1', schemeCode: '12345' }]),
+      saveFundNav: vi.fn(),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Network unavailable');
+      }),
+    );
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.syncFundNav('user-a')).resolves.toMatchObject({
+      results: [{ fundId: 'fund-1', status: 'failed' }],
+    });
+    expect(repository.saveFundNav).not.toHaveBeenCalled();
+  });
+
+  it('serves saved NAV history when MFapi is unavailable', async () => {
+    const cachedHistory = [
+      {
+        nav: '125.25000000',
+        navDate: new Date('2026-11-28T00:00:00.000Z'),
+      },
+    ];
+    const repository = {
+      findFund: vi.fn(async () => ({
+        id: 'fund-1',
+        schemeCode: '12345',
+        startedAt: new Date('2026-01-01T00:00:00.000Z'),
+        historySyncedAt: null,
+      })),
+      fundNavHistory: vi.fn(async () => cachedHistory),
+      replaceFundNavHistory: vi.fn(),
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Network unavailable');
+      }),
+    );
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.fundNavHistory('user-a', 'fund-1')).resolves.toEqual({
+      history: cachedHistory,
+      source: 'cache',
+      unavailable: true,
+    });
+    expect(repository.replaceFundNavHistory).not.toHaveBeenCalled();
+  });
+
+  it('fetches, sorts, and persists the requested fund NAV history', async () => {
+    const repository = {
+      findFund: vi.fn(async () => ({
+        id: 'fund-1',
+        schemeCode: '12345',
+        startedAt: new Date('2026-01-01T00:00:00.000Z'),
+        historySyncedAt: null,
+      })),
+      fundNavHistory: vi.fn(async () => []),
+      replaceFundNavHistory: vi.fn(async () => undefined),
+    };
+    const fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        status: 'SUCCESS',
+        data: [
+          { date: '10-01-2026', nav: '105.25' },
+          { date: '09-01-2026', nav: '104.75' },
+        ],
+      }),
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const service = new MyMoneyService(repository as never);
+
+    const result = await service.fundNavHistory('user-a', 'fund-1');
+
+    expect(result).toMatchObject({
+      source: 'mfapi',
+      unavailable: false,
+      history: [
+        { nav: 104.75, navDate: new Date('2026-01-09T00:00:00.000Z') },
+        { nav: 105.25, navDate: new Date('2026-01-10T00:00:00.000Z') },
+      ],
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^https:\/\/api\.mfapi\.in\/mf\/12345\?startDate=2026-01-01&endDate=\d{4}-\d{2}-\d{2}$/,
+      ),
+      expect.any(Object),
+    );
+    expect(repository.replaceFundNavHistory).toHaveBeenCalledWith(
+      'user-a',
+      'fund-1',
+      '12345',
+      expect.arrayContaining([
+        {
+          nav: 104.75,
+          navDate: new Date('2026-01-09T00:00:00.000Z'),
+        },
+        {
+          nav: 105.25,
+          navDate: new Date('2026-01-10T00:00:00.000Z'),
+        },
+      ]),
+      expect.any(Date),
+    );
+  });
+
+  it('searches and returns MFapi scheme codes without trusting query parameters', async () => {
+    const fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        { schemeCode: 125497, schemeName: 'HDFC Top 100 Fund - Direct Growth' },
+        { schemeCode: 'bad', schemeName: 'Invalid scheme' },
+      ],
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const service = new MyMoneyService({} as never);
+
+    await expect(service.searchFundSchemes('HDFC Top 100')).resolves.toEqual([
+      {
+        schemeCode: 125497,
+        schemeName: 'HDFC Top 100 Fund - Direct Growth',
+      },
+    ]);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.mfapi.in/mf/search?q=HDFC%20Top%20100',
+      expect.any(Object),
+    );
   });
 
   it('updates a fixed deposit maturity amount', async () => {

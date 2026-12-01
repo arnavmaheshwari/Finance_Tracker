@@ -1167,6 +1167,169 @@ td small {
   width: 132px;
   white-space: nowrap;
 }
+.fund-row-details {
+  min-width: 0;
+  flex: 1;
+}
+.fund-row-actions .text-button {
+  margin-top: 0;
+  text-align: right;
+}
+.mutual-fund-stat:after {
+  pointer-events: none;
+}
+.mutual-fund-stat h2 {
+  overflow-wrap: anywhere;
+}
+.mutual-fund-value-toggle {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+}
+.mutual-fund-stat small {
+  display: block;
+  position: relative;
+  z-index: 1;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.fund-panel-header,
+.fund-history-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.fund-panel-header h2,
+.fund-history-heading h3 {
+  margin: 0 0 5px;
+}
+.fund-panel-header p,
+.fund-history-heading p,
+.fund-disclaimer {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fund-history-source {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.fund-nav-notice {
+  padding: 10px 12px;
+  margin: 14px 0 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fund-disclaimer {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid #d97706;
+  background: var(--panel2);
+}
+.fund-scheme-picker {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+}
+.fund-scheme-picker label {
+  display: grid;
+  gap: 7px;
+}
+.fund-scheme-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fund-scheme-search input {
+  flex: 1;
+  min-width: 0;
+}
+.fund-scheme-search button {
+  flex-shrink: 0;
+}
+.fund-scheme-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.fund-scheme-selected .text-button {
+  margin: 0;
+}
+.fund-scheme-message {
+  color: #b91c1c;
+  font-size: 12px;
+}
+.dark .fund-scheme-message {
+  color: #fca5a5;
+}
+.fund-scheme-results {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel2);
+}
+.fund-scheme-results button {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+}
+.fund-scheme-results button[aria-selected='true'] {
+  border-color: var(--primary);
+}
+.fund-scheme-results small {
+  color: var(--muted);
+}
+.fund-history-panel {
+  padding: 16px;
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel2);
+}
+.fund-history-heading {
+  align-items: center;
+  margin-bottom: 12px;
+}
+.fund-history-heading h3 {
+  font-size: 14px;
+}
+.fund-history-heading .text-button {
+  flex-shrink: 0;
+  margin: 0;
+}
+.fund-history-chart {
+  height: 260px;
+  margin: 12px 0;
+}
+.fund-history-table {
+  max-height: 320px;
+}
+.fund-history-table th,
+.fund-history-table td {
+  padding: 9px 12px;
+  white-space: nowrap;
+}
 .inline-actions {
   display: flex;
   gap: 6px;
@@ -1589,6 +1752,12 @@ td small {
     min-width: 0;
     flex: 1 1 150px;
   }
+  .fund-panel-header {
+    flex-wrap: wrap;
+  }
+  .fund-history-heading {
+    align-items: flex-start;
+  }
   .transaction-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1646,6 +1815,28 @@ td small {
   }
   .stat-card h2 {
     font-size: 18px;
+  }
+  .fund-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 0;
+  }
+  .fund-row-actions {
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+  }
+  .fund-row .asset-row-actions .secondary-button {
+    width: auto;
+  }
+  .fund-row-actions .text-button {
+    text-align: left;
+  }
+  .fund-history-heading {
+    flex-direction: column;
   }
   .page-header {
     align-items: flex-start;
