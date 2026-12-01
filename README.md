@@ -21,13 +21,17 @@ database. Optional AI features use a locally running Ollama model.
   history, edit bank-to-bank transfers, or cancel them with balance adjustments.
 - **Planning:** build a monthly plan with custom categories. Planned categories
   reduce the savings-salary remainder; Pluxee is shown separately.
+- **Dashboard:** view spending for the current month or choose a calendar
+  month, ISO week, year, day, or custom date range. The reminder count shows
+  active reminders due now or overdue; upcoming reminders alert separately.
 - **Reminders:** create recurring reminders, receive persistent in-app alerts
   for upcoming and overdue items, and review closed reminders with notes.
   Reminders and fixed-deposit maturities appear on the calendar.
 - **AI Assistant:** use Ollama locally for spending insights and reviewed
   natural-language transaction proposals.
-- **Interface:** responsive navigation, light/dark themes, and consistent INR
-  (₹) labels and formatting across amounts, charts, and spending insights.
+- **Interface:** responsive, collapsible navigation, light/dark themes, and
+  consistent INR (₹) labels and formatting across amounts, charts, and
+  spending insights.
 
 ## Technology
 

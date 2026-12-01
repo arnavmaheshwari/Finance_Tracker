@@ -289,6 +289,86 @@ const shiftDateKey = (key: string, days: number) => {
   return date.toISOString().slice(0, 10);
 };
 
+type DashboardPeriod = 'MONTH' | 'WEEK' | 'YEAR' | 'DAY' | 'CUSTOM';
+
+type DashboardRangeSelection = {
+  period: DashboardPeriod;
+  month: string;
+  week: string;
+  year: string;
+  day: string;
+  from: string;
+  to: string;
+};
+
+const isValidDateKey = (key: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const date = new Date(`${key}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === key
+  );
+};
+
+const isoWeekKey = (key: string) => {
+  const date = new Date(`${key}T00:00:00.000Z`);
+  const weekday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() + 3 - weekday);
+  const year = date.getUTCFullYear();
+  const januaryFourth = new Date(Date.UTC(year, 0, 4));
+  const firstMonday = new Date(
+    Date.UTC(year, 0, 4 - ((januaryFourth.getUTCDay() + 6) % 7)),
+  );
+  const week =
+    Math.floor((date.getTime() - firstMonday.getTime()) / 604_800_000) + 1;
+  return `${year}-W${String(week).padStart(2, '0')}`;
+};
+
+export const dashboardDateRange = (
+  selection: DashboardRangeSelection,
+): { from: string; to: string } | null => {
+  switch (selection.period) {
+    case 'MONTH': {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(selection.month)) return null;
+      const [year, month] = selection.month.split('-').map(Number);
+      return {
+        from: `${selection.month}-01`,
+        to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10),
+      };
+    }
+    case 'WEEK': {
+      const match = /^(\d{4})-W(\d{2})$/.exec(selection.week);
+      if (!match) return null;
+      const year = Number(match[1]);
+      const week = Number(match[2]);
+      if (week < 1 || week > 53) return null;
+      const januaryFourth = new Date(Date.UTC(year, 0, 4));
+      const monday = new Date(
+        Date.UTC(
+          year,
+          0,
+          4 - ((januaryFourth.getUTCDay() + 6) % 7) + (week - 1) * 7,
+        ),
+      );
+      const from = monday.toISOString().slice(0, 10);
+      if (isoWeekKey(from) !== selection.week) return null;
+      return { from, to: shiftDateKey(from, 6) };
+    }
+    case 'YEAR':
+      if (!/^\d{4}$/.test(selection.year)) return null;
+      return { from: `${selection.year}-01-01`, to: `${selection.year}-12-31` };
+    case 'DAY':
+      return isValidDateKey(selection.day)
+        ? { from: selection.day, to: selection.day }
+        : null;
+    case 'CUSTOM':
+      return isValidDateKey(selection.from) &&
+        isValidDateKey(selection.to) &&
+        selection.from <= selection.to
+        ? { from: selection.from, to: selection.to }
+        : null;
+  }
+};
+
 const advanceReminderDate = (key: string, recurrence: string) => {
   const date = new Date(`${key}T00:00:00.000Z`);
   switch (recurrence) {
@@ -376,6 +456,11 @@ export function App() {
     return (NAV.some((n) => n.id === path) ? path : 'dashboard') as Route;
   });
   const [mobileNav, setMobileNav] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      localStorage.getItem('ft_sidebar_collapsed') === 'true',
+  );
   const [aiPageVisited, setAiPageVisited] = useState(route === 'ai');
 
   useEffect(() => {
@@ -409,6 +494,13 @@ export function App() {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('ft_theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      'ft_sidebar_collapsed',
+      sidebarCollapsed ? 'true' : 'false',
+    );
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     fetch('/api/auth/status')
@@ -528,10 +620,12 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
+      <aside
+        className={`sidebar ${mobileNav ? 'sidebar-open' : ''} ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      >
         <div className="brand">
           <span className="brand-mark">FT</span>
-          <span>Finance Tracker</span>
+          <span className="brand-name">Finance Tracker</span>
         </div>
         <nav aria-label="Main navigation">
           {NAV.map((item) => (
@@ -539,10 +633,12 @@ export function App() {
               key={item.id}
               type="button"
               className={`nav-item ${route === item.id ? 'active' : ''}`}
+              aria-label={item.label}
+              title={sidebarCollapsed ? item.label : undefined}
               onClick={() => navigate(item.id)}
             >
               <span className="nav-icon">{item.icon}</span>
-              {item.label}
+              <span className="nav-label">{item.label}</span>
             </button>
           ))}
         </nav>
@@ -566,13 +662,34 @@ export function App() {
           onClick={() => setMobileNav(false)}
         />
       )}
-      <div className="main-column">
+      <div
+        className={`main-column ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      >
         <header className="topbar">
           <button
             type="button"
             className="menu-button"
-            aria-label="Open navigation"
-            onClick={() => setMobileNav((v) => !v)}
+            aria-label={
+              mobileNav
+                ? 'Close navigation'
+                : sidebarCollapsed
+                  ? 'Expand navigation'
+                  : 'Collapse navigation'
+            }
+            title={
+              mobileNav
+                ? 'Close navigation'
+                : sidebarCollapsed
+                  ? 'Expand navigation'
+                  : 'Collapse navigation'
+            }
+            onClick={() => {
+              if (window.matchMedia('(max-width: 820px)').matches) {
+                setMobileNav((value) => !value);
+              } else {
+                setSidebarCollapsed((value) => !value);
+              }
+            }}
           >
             ☰
           </button>
@@ -2356,6 +2473,7 @@ function DashboardPage({
 }) {
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [count, setCount] = useState(0);
   const [liquidBalances, setLiquidBalances] = useState({
     savings: 0,
@@ -2363,190 +2481,364 @@ function DashboardPage({
     pluxee: 0,
   });
   const [due, setDue] = useState(0);
-  const refresh = async () => {
+  const [period, setPeriod] = useState<DashboardPeriod>('MONTH');
+  const [selectedMonth, setSelectedMonth] = useState(() =>
+    dateKey(new Date()).slice(0, 7),
+  );
+  const [selectedWeek, setSelectedWeek] = useState(() =>
+    isoWeekKey(dateKey(new Date())),
+  );
+  const [selectedYear, setSelectedYear] = useState(() =>
+    dateKey(new Date()).slice(0, 4),
+  );
+  const [selectedDay, setSelectedDay] = useState(() => dateKey(new Date()));
+  const [customFrom, setCustomFrom] = useState(() => dateKey(new Date()));
+  const [customTo, setCustomTo] = useState(() => dateKey(new Date()));
+  const range = dashboardDateRange({
+    period,
+    month: selectedMonth,
+    week: selectedWeek,
+    year: selectedYear,
+    day: selectedDay,
+    from: customFrom,
+    to: customTo,
+  });
+  const from = range?.from;
+  const to = range?.to;
+  const periodLabel = !range
+    ? 'Select a valid period'
+    : period === 'MONTH'
+      ? new Date(`${selectedMonth}-01T00:00:00.000Z`).toLocaleDateString(
+          'en-IN',
+          { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' },
+        )
+      : period === 'WEEK'
+        ? `Week ${selectedWeek.slice(-2)} · ${selectedWeek.slice(0, 4)}`
+        : period === 'YEAR'
+          ? selectedYear
+          : period === 'DAY'
+            ? selectedDay
+            : `${customFrom} – ${customTo}`;
+  const spendLabel =
+    period === 'MONTH'
+      ? 'Monthly spend'
+      : period === 'WEEK'
+        ? 'Weekly spend'
+        : period === 'YEAR'
+          ? 'Yearly spend'
+          : period === 'DAY'
+            ? 'Daily spend'
+            : 'Spending in range';
+  const refresh = useCallback(async () => {
+    if (!from || !to) {
+      setLoading(false);
+      return;
+    }
     setError('');
+    setLoading(true);
     try {
+      const params = new URLSearchParams({
+        range: 'CUSTOM',
+        from: new Date(`${from}T00:00:00.000+05:30`).toISOString(),
+        to: new Date(`${to}T23:59:59.999+05:30`).toISOString(),
+      });
       const [d, t, a, r] = await Promise.all([
-        api<any>(token, '/api/dashboard?range=MONTHLY'),
+        api<any>(token, `/api/dashboard?${params}`),
         api<any[]>(token, '/api/transactions'),
         api<any>(token, '/api/my-money'),
         api<any[]>(token, '/api/reminders/due'),
       ]);
       setData(d);
-      setCount(Array.isArray(t) ? t.length : 0);
+      const fromTime = new Date(d.range.from).getTime();
+      const toTime = new Date(d.range.to).getTime();
+      setCount(
+        Array.isArray(t)
+          ? t.filter((transaction) => {
+              const transactionTime = new Date(transaction.date).getTime();
+              return transactionTime >= fromTime && transactionTime <= toTime;
+            }).length
+          : 0,
+      );
       setLiquidBalances(dashboardLiquidBalanceBreakdown(a || {}));
       setDue(Array.isArray(r) ? r.length : 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load dashboard');
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [token, from, to]);
   useEffect(() => {
-    refresh();
+    void refresh();
     window.addEventListener('ft-refresh', refresh);
     return () => window.removeEventListener('ft-refresh', refresh);
-  }, [token]);
-  if (error)
-    return (
-      <>
-        <PageHeader title="Dashboard" subtitle="Your financial overview" />
-        <ErrorState message={error} />
-      </>
-    );
-  if (!data)
-    return <PageHeader title="Dashboard" subtitle="Your financial overview" />;
+  }, [refresh]);
   return (
     <>
-      <PageHeader title="Dashboard" subtitle="A clear view of your month" />
-      <div className="stats-grid dashboard-stats-grid">
-        <Stat
-          label="Monthly spend"
-          value={currency(data.totals?.spend)}
-          tone="blue"
-        />
-        <Stat label="Transactions" value={String(count)} tone="violet" />
-        <Stat
-          label="Savings account liquid balance"
-          value={currency(liquidBalances.savings)}
-          tone="green"
-        />
-        <Stat
-          label="Cash liquid balance"
-          value={currency(liquidBalances.cash)}
-          tone="amber"
-        />
-        <Stat
-          label="Pluxee liquid balance"
-          value={currency(liquidBalances.pluxee)}
-          tone="green"
-        />
-        <Stat label="Due reminders" value={String(due)} tone="amber" />
-      </div>
-      <div className="dashboard-grid">
-        <section className="panel chart-panel">
-          <div className="panel-title">
-            <div>
-              <p>Spending trend · click a day to view its transactions</p>
-              <h2>{currency(data.totals?.spend)}</h2>
-            </div>
-          </div>
-          <div className="chart">
-            <ResponsiveContainer>
-              <LineChart
-                data={data.spendTrend}
-                onClick={(state: any) => {
-                  const date = state?.activePayload?.[0]?.payload?.date;
-                  if (date) {
-                    navigate('transactions', { from: date, to: date });
-                  }
-                }}
-              >
-                <XAxis dataKey="date" hide />
-                <YAxis width={100} tickFormatter={currencyAxis} />
-                <Tooltip formatter={(v) => currency(v)} />
-                <Line
-                  type="monotone"
-                  dataKey="value"
-                  stroke="#2563eb"
-                  strokeWidth={3}
-                  dot={false}
-                  activeDot={{ r: 6, cursor: 'pointer' }}
-                />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-        <section className="panel">
-          <div className="panel-title">
-            <p>Category split · click to view that category across all dates</p>
-          </div>
-          {data.categoryBreakdown?.length ? (
-            <div className="chart">
-              <ResponsiveContainer>
-                <PieChart>
-                  <Pie
-                    data={data.categoryBreakdown}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={55}
-                    outerRadius={78}
-                    fill="#2563eb"
-                    paddingAngle={3}
-                    cursor="pointer"
-                    onClick={(entry: any) => {
-                      const category = entry?.name || entry?.payload?.name;
-                      if (category) {
-                        navigate('transactions', { category });
-                      }
-                    }}
-                  />
-                  <Tooltip formatter={(v) => currency(v)} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <EmptyState
-              title="No spending yet"
-              detail="Quick-add a transaction to see a category breakdown."
-            />
-          )}
-        </section>
-        <section className="panel">
-          <div className="panel-title">
-            <p>
-              Payment sources · click a bar to view all matching transactions
-            </p>
-          </div>
-          {data.sourceBreakdown?.length ? (
-            <div className="chart">
-              <ResponsiveContainer>
-                <BarChart data={data.sourceBreakdown}>
-                  <XAxis dataKey="name" />
-                  <YAxis width={100} tickFormatter={currencyAxis} />
-                  <Tooltip formatter={(v) => currency(v)} />
-                  <Bar
-                    dataKey="value"
-                    fill="#14b8a6"
-                    radius={[6, 6, 0, 0]}
-                    minPointSize={10}
-                    cursor="pointer"
-                    onClick={(entry: any) => {
-                      const sourceName = entry?.payload?.name || entry?.name;
-                      if (sourceName) {
-                        navigate('transactions', { sourceName });
-                      }
-                    }}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <EmptyState
-              title="No payment data"
-              detail="Add a transaction using a payment source."
-            />
-          )}
-        </section>
-        <section className="panel">
-          <div className="panel-title">
-            <p>Next actions</p>
-          </div>
-          <button
-            className="action-row"
-            onClick={() => navigate('transactions')}
+      <PageHeader
+        title="Dashboard"
+        subtitle={`Financial overview · ${periodLabel}`}
+      />
+      <section
+        className="dashboard-range-bar"
+        aria-label="Dashboard date range"
+      >
+        <label>
+          Period
+          <select
+            value={period}
+            onChange={(event) =>
+              setPeriod(event.target.value as DashboardPeriod)
+            }
           >
-            <span>Review transactions</span>
-            <b>→</b>
-          </button>
-          <button className="action-row" onClick={() => navigate('reminders')}>
-            <span>Check reminders</span>
-            <b>{due}</b>
-          </button>
-          <button className="action-row" onClick={() => navigate('plan')}>
-            <span>Update monthly plan</span>
-            <b>→</b>
-          </button>
-        </section>
-      </div>
+            <option value="MONTH">Month</option>
+            <option value="WEEK">Week</option>
+            <option value="YEAR">Year</option>
+            <option value="DAY">Day</option>
+            <option value="CUSTOM">Custom range</option>
+          </select>
+        </label>
+        {period === 'MONTH' && (
+          <label>
+            Month
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(event) => setSelectedMonth(event.target.value)}
+            />
+          </label>
+        )}
+        {period === 'WEEK' && (
+          <label>
+            Week
+            <input
+              type="week"
+              value={selectedWeek}
+              onChange={(event) => setSelectedWeek(event.target.value)}
+            />
+          </label>
+        )}
+        {period === 'YEAR' && (
+          <label>
+            Year
+            <input
+              type="number"
+              min="1900"
+              max="9999"
+              step="1"
+              value={selectedYear}
+              onChange={(event) => setSelectedYear(event.target.value)}
+            />
+          </label>
+        )}
+        {period === 'DAY' && (
+          <label>
+            Day
+            <input
+              type="date"
+              value={selectedDay}
+              onChange={(event) => setSelectedDay(event.target.value)}
+            />
+          </label>
+        )}
+        {period === 'CUSTOM' && (
+          <>
+            <label>
+              From
+              <input
+                type="date"
+                value={customFrom}
+                onChange={(event) => setCustomFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                value={customTo}
+                onChange={(event) => setCustomTo(event.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {period === 'CUSTOM' && !range && (
+          <p className="dashboard-range-error" role="alert">
+            Select a valid date range with the start on or before the end.
+          </p>
+        )}
+      </section>
+      {error && <ErrorState message={error} />}
+      {!range ? null : loading || !data ? (
+        <div className="loading-inline">
+          <span className="spinner small" />
+          Loading dashboard…
+        </div>
+      ) : (
+        <>
+          <div className="stats-grid dashboard-stats-grid">
+            <Stat
+              label={spendLabel}
+              value={currency(data.totals?.spend)}
+              tone="blue"
+            />
+            <Stat label="Transactions" value={String(count)} tone="violet" />
+            <Stat
+              label="Savings account liquid balance"
+              value={currency(liquidBalances.savings)}
+              tone="green"
+            />
+            <Stat
+              label="Cash liquid balance"
+              value={currency(liquidBalances.cash)}
+              tone="amber"
+            />
+            <Stat
+              label="Pluxee liquid balance"
+              value={currency(liquidBalances.pluxee)}
+              tone="green"
+            />
+            <Stat label="Due reminders" value={String(due)} tone="amber" />
+          </div>
+          <div className="dashboard-grid">
+            <section className="panel chart-panel">
+              <div className="panel-title">
+                <div>
+                  <p>Spending trend · click a day to view its transactions</p>
+                  <h2>{currency(data.totals?.spend)}</h2>
+                </div>
+              </div>
+              <div className="chart">
+                <ResponsiveContainer>
+                  <LineChart
+                    data={data.spendTrend}
+                    onClick={(state: any) => {
+                      const date = state?.activePayload?.[0]?.payload?.date;
+                      if (date) {
+                        navigate('transactions', { from: date, to: date });
+                      }
+                    }}
+                  >
+                    <XAxis dataKey="date" hide />
+                    <YAxis width={100} tickFormatter={currencyAxis} />
+                    <Tooltip formatter={(v) => currency(v)} />
+                    <Line
+                      type="monotone"
+                      dataKey="value"
+                      stroke="#2563eb"
+                      strokeWidth={3}
+                      dot={false}
+                      activeDot={{ r: 6, cursor: 'pointer' }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+            <section className="panel">
+              <div className="panel-title">
+                <p>
+                  Category split · click to view that category across all dates
+                </p>
+              </div>
+              {data.categoryBreakdown?.length ? (
+                <div className="chart">
+                  <ResponsiveContainer>
+                    <PieChart>
+                      <Pie
+                        data={data.categoryBreakdown}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={55}
+                        outerRadius={78}
+                        fill="#2563eb"
+                        paddingAngle={3}
+                        cursor="pointer"
+                        onClick={(entry: any) => {
+                          const category = entry?.name || entry?.payload?.name;
+                          if (category) {
+                            navigate('transactions', { category });
+                          }
+                        }}
+                      />
+                      <Tooltip formatter={(v) => currency(v)} />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <EmptyState
+                  title="No spending yet"
+                  detail="Quick-add a transaction to see a category breakdown."
+                />
+              )}
+            </section>
+            <section className="panel">
+              <div className="panel-title">
+                <p>
+                  Payment sources · click a bar to view all matching
+                  transactions
+                </p>
+              </div>
+              {data.sourceBreakdown?.length ? (
+                <div className="chart">
+                  <ResponsiveContainer>
+                    <BarChart data={data.sourceBreakdown}>
+                      <XAxis dataKey="name" />
+                      <YAxis width={100} tickFormatter={currencyAxis} />
+                      <Tooltip formatter={(v) => currency(v)} />
+                      <Bar
+                        dataKey="value"
+                        fill="#14b8a6"
+                        radius={[6, 6, 0, 0]}
+                        minPointSize={10}
+                        cursor="pointer"
+                        onClick={(entry: any) => {
+                          const sourceName =
+                            entry?.payload?.name || entry?.name;
+                          if (sourceName) {
+                            navigate('transactions', { sourceName });
+                          }
+                        }}
+                      />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <EmptyState
+                  title="No payment data"
+                  detail="Add a transaction using a payment source."
+                />
+              )}
+            </section>
+            <section className="panel">
+              <div className="panel-title">
+                <p>Next actions</p>
+              </div>
+              <button
+                className="action-row"
+                onClick={() => navigate('transactions')}
+              >
+                <span>Review transactions</span>
+                <b>→</b>
+              </button>
+              <button
+                className="action-row"
+                onClick={() => navigate('reminders')}
+              >
+                <span
+                  className="action-description"
+                  title="Counts active reminders due now or overdue. Upcoming reminders alert separately."
+                >
+                  <span>Check reminders</span>
+                  <small>Due now or overdue</small>
+                </span>
+                <b>{due}</b>
+              </button>
+              <button className="action-row" onClick={() => navigate('plan')}>
+                <span>Update monthly plan</span>
+                <b>→</b>
+              </button>
+            </section>
+          </div>
+        </>
+      )}
     </>
   );
 }

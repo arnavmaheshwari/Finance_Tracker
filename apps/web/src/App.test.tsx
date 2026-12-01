@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   App,
   dashboardLiquidBalanceBreakdown,
+  dashboardDateRange,
   formatInsightAmounts,
   groupTransactionRows,
   matchesTransactionFilters,
@@ -52,6 +53,51 @@ describe('App', () => {
         ],
       }),
     ).toEqual({ savings: 1500.5, cash: 500, pluxee: 800.25 });
+  });
+
+  it('resolves dashboard periods to complete calendar dates', () => {
+    const shared = {
+      month: '2026-12',
+      week: '2026-W49',
+      year: '2026',
+      day: '2026-12-01',
+      from: '2026-11-29',
+      to: '2026-12-02',
+    };
+
+    expect(dashboardDateRange({ ...shared, period: 'MONTH' })).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+    expect(dashboardDateRange({ ...shared, period: 'WEEK' })).toEqual({
+      from: '2026-11-30',
+      to: '2026-12-06',
+    });
+    expect(dashboardDateRange({ ...shared, period: 'YEAR' })).toEqual({
+      from: '2026-01-01',
+      to: '2026-12-31',
+    });
+    expect(dashboardDateRange({ ...shared, period: 'DAY' })).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-01',
+    });
+    expect(dashboardDateRange({ ...shared, period: 'CUSTOM' })).toEqual({
+      from: '2026-11-29',
+      to: '2026-12-02',
+    });
+  });
+
+  it('rejects invalid dashboard weeks and reversed custom ranges', () => {
+    const shared = {
+      month: '2026-12',
+      week: '2025-W53',
+      year: '2026',
+      day: '2026-12-01',
+      from: '2026-12-02',
+      to: '2026-11-29',
+    };
+    expect(dashboardDateRange({ ...shared, period: 'WEEK' })).toBeNull();
+    expect(dashboardDateRange({ ...shared, period: 'CUSTOM' })).toBeNull();
   });
 
   it('combines same-day transactions only when category, sub-category, and source match', () => {
