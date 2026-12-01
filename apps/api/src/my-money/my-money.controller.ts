@@ -86,4 +86,27 @@ export class MyMoneyController {
   ) {
     return this.service.transfer(req.user.sub, body);
   }
+
+  @Patch('transfers/:id')
+  updateTransfer(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body()
+    body: {
+      fromAccountId: string;
+      toAccountId: string;
+      amount: number;
+      description: string;
+    },
+  ) {
+    return this.service.updateTransfer(req.user.sub, id, body);
+  }
+
+  @Patch('transfers/:id/cancel')
+  cancelTransfer(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+  ) {
+    return this.service.cancelTransfer(req.user.sub, id);
+  }
 }

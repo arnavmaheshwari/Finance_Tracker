@@ -10,17 +10,26 @@ export interface FixedDepositUpdateInput {
   maturityAmount?: number;
 }
 
+export interface AccountTransferUpdateInput {
+  fromAccountId: string;
+  toAccountId: string;
+  amount: number;
+  description: string;
+}
+
 @Injectable()
 export class MyMoneyService {
   constructor(private readonly repository: MyMoneyRepository) {}
 
   async overview(userId: string) {
-    const [funds, deposits, accounts, paymentSources] = await Promise.all([
-      this.repository.funds(userId),
-      this.repository.deposits(userId),
-      this.repository.accounts(userId),
-      this.repository.trackedSources(userId),
-    ]);
+    const [funds, deposits, accounts, paymentSources, transfers] =
+      await Promise.all([
+        this.repository.funds(userId),
+        this.repository.deposits(userId),
+        this.repository.accounts(userId),
+        this.repository.trackedSources(userId),
+        this.repository.transferHistory(userId),
+      ]);
     const fundTotal = funds.reduce((sum, fund) => sum + Number(fund.amount), 0);
     const depositTotal = deposits
       .filter((deposit) => !deposit.closed)
@@ -72,6 +81,7 @@ export class MyMoneyService {
       deposits,
       accounts,
       paymentSources,
+      transfers,
       lowBalanceAlerts,
     };
   }
@@ -210,5 +220,33 @@ export class MyMoneyService {
       throw new BadRequestException('Transfer description is required');
     }
     return this.repository.transfer(userId, input);
+  }
+
+  async updateTransfer(
+    userId: string,
+    id: string,
+    input: AccountTransferUpdateInput,
+  ) {
+    if (!input.fromAccountId?.trim() || !input.toAccountId?.trim()) {
+      throw new BadRequestException('Source and destination are required');
+    }
+    if (input.fromAccountId === input.toAccountId) {
+      throw new BadRequestException(
+        'Source and destination must be different accounts',
+      );
+    }
+    if (!Number.isFinite(input.amount) || input.amount <= 0) {
+      throw new BadRequestException(
+        'Transfer amount must be greater than zero',
+      );
+    }
+    if (!input.description?.trim()) {
+      throw new BadRequestException('Transfer description is required');
+    }
+    return this.repository.updateTransfer(userId, id, input);
+  }
+
+  cancelTransfer(userId: string, id: string) {
+    return this.repository.cancelTransfer(userId, id);
   }
 }

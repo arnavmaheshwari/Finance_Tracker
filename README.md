@@ -17,7 +17,8 @@ database. Optional AI features use a locally running Ollama model.
 - **Accounts and assets:** track savings balances and minimums, cash, Pluxee,
   credit-card limits, fixed deposits, and manually updated mutual-fund values.
 - **Transfers:** move money between tracked bank accounts and record a
-  description without treating the transfer as a new expense.
+  description without treating the transfer as a new expense. Review transfer
+  history, edit bank-to-bank transfers, or cancel them with balance adjustments.
 - **Planning:** build a monthly plan with custom categories. Planned categories
   reduce the savings-salary remainder; Pluxee is shown separately.
 - **Reminders:** create recurring reminders, receive persistent in-app alerts

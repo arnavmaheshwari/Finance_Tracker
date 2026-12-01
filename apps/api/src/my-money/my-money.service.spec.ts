@@ -17,12 +17,14 @@ describe('MyMoneyService', () => {
         },
       ]),
       trackedSources: vi.fn(async () => []),
+      transferHistory: vi.fn(async () => [{ id: 'transfer-1' }]),
     };
     const service = new MyMoneyService(repository as never);
     const result = await service.overview('user-a');
 
     expect(result.lowBalanceAlerts).toHaveLength(1);
     expect(result.lowBalanceAlerts[0].bank).toBe('HDFC');
+    expect(result.transfers).toEqual([{ id: 'transfer-1' }]);
   });
 
   it('includes prepaid balances and card debt in net assets', async () => {
@@ -34,6 +36,7 @@ describe('MyMoneyService', () => {
         { type: 'PREPAID_CARD', currentBalance: 250 },
         { type: 'CREDIT_CARD', currentBalance: 100 },
       ]),
+      transferHistory: vi.fn(async () => []),
     };
     const service = new MyMoneyService(repository as never);
 
@@ -89,6 +92,58 @@ describe('MyMoneyService', () => {
       }),
     ).rejects.toThrow('Transfer description is required');
     expect(repository.transfer).not.toHaveBeenCalled();
+  });
+
+  it('passes valid transfer edits to the repository', async () => {
+    const repository = {
+      updateTransfer: vi.fn(async () => ({ id: 'transfer-1' })),
+    };
+    const service = new MyMoneyService(repository as never);
+    const input = {
+      fromAccountId: 'account-a',
+      toAccountId: 'account-b',
+      amount: 300,
+      description: 'Corrected transfer',
+    };
+
+    await expect(
+      service.updateTransfer('user-a', 'transfer-1', input),
+    ).resolves.toEqual({ id: 'transfer-1' });
+    expect(repository.updateTransfer).toHaveBeenCalledWith(
+      'user-a',
+      'transfer-1',
+      input,
+    );
+  });
+
+  it('rejects invalid transfer edits before reaching the repository', async () => {
+    const repository = { updateTransfer: vi.fn() };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateTransfer('user-a', 'transfer-1', {
+        fromAccountId: 'account-a',
+        toAccountId: 'account-a',
+        amount: 300,
+        description: 'Corrected transfer',
+      }),
+    ).rejects.toThrow('Source and destination must be different accounts');
+    expect(repository.updateTransfer).not.toHaveBeenCalled();
+  });
+
+  it('passes transfer cancellation to the repository', async () => {
+    const repository = {
+      cancelTransfer: vi.fn(async () => ({ id: 'transfer-1' })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.cancelTransfer('user-a', 'transfer-1'),
+    ).resolves.toEqual({ id: 'transfer-1' });
+    expect(repository.cancelTransfer).toHaveBeenCalledWith(
+      'user-a',
+      'transfer-1',
+    );
   });
 
   it('updates a mutual fund invested amount', async () => {

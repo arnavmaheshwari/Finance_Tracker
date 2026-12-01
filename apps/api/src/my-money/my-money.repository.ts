@@ -156,6 +156,24 @@ export class MyMoneyRepository {
     });
   }
 
+  transferHistory(userId: string) {
+    return this.prisma.accountTransfer.findMany({
+      where: { userId },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        fromAccount: {
+          select: { id: true, bank: true, nickname: true },
+        },
+        toAccount: {
+          select: { id: true, bank: true, nickname: true },
+        },
+        toPaymentSource: {
+          select: { id: true, name: true },
+        },
+      },
+    });
+  }
+
   async transfer(
     userId: string,
     input: {
@@ -251,5 +269,182 @@ export class MyMoneyRepository {
         },
       });
     });
+  }
+
+  async updateTransfer(
+    userId: string,
+    id: string,
+    input: {
+      fromAccountId: string;
+      toAccountId: string;
+      amount: number;
+      description: string;
+    },
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const existing = await tx.accountTransfer.findFirst({
+          where: { id, userId, deletedAt: null },
+        });
+        if (!existing) throw new BadRequestException('Transfer not found');
+        if (!existing.toAccountId || existing.toPaymentSourceId) {
+          throw new BadRequestException(
+            'Only savings-account transfers can be edited',
+          );
+        }
+        if (input.fromAccountId === input.toAccountId) {
+          throw new BadRequestException('Source and destination must differ');
+        }
+
+        const accountIds = new Set([
+          existing.fromAccountId,
+          existing.toAccountId,
+          input.fromAccountId,
+          input.toAccountId,
+        ]);
+        const accounts = await tx.savingsAccount.findMany({
+          where: {
+            id: { in: [...accountIds] },
+            userId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (accounts.length !== accountIds.size) {
+          throw new BadRequestException(
+            'An account linked to this transfer was not found',
+          );
+        }
+
+        const oldAmount = new Prisma.Decimal(existing.amount);
+        const newAmount = new Prisma.Decimal(input.amount);
+        const deltas = new Map<string, Prisma.Decimal>();
+        const addDelta = (accountId: string, delta: Prisma.Decimal) => {
+          deltas.set(
+            accountId,
+            (deltas.get(accountId) || new Prisma.Decimal(0)).plus(delta),
+          );
+        };
+        addDelta(existing.fromAccountId, oldAmount);
+        addDelta(existing.toAccountId, oldAmount.negated());
+        addDelta(input.fromAccountId, newAmount.negated());
+        addDelta(input.toAccountId, newAmount);
+
+        for (const [accountId, delta] of deltas) {
+          if (delta.isZero()) continue;
+          const adjustment = delta.isNegative()
+            ? await tx.savingsAccount.updateMany({
+                where: {
+                  id: accountId,
+                  userId,
+                  deletedAt: null,
+                  currentBalance: { gte: delta.abs() },
+                },
+                data: { currentBalance: { decrement: delta.abs() } },
+              })
+            : await tx.savingsAccount.updateMany({
+                where: { id: accountId, userId, deletedAt: null },
+                data: { currentBalance: { increment: delta } },
+              });
+          if (adjustment.count === 0) {
+            throw new BadRequestException(
+              delta.isNegative()
+                ? 'Insufficient balance to edit this transfer'
+                : 'An account linked to this transfer was not found',
+            );
+          }
+        }
+
+        const updated = await tx.accountTransfer.updateMany({
+          where: { id, userId, deletedAt: null },
+          data: {
+            fromAccountId: input.fromAccountId,
+            toAccountId: input.toAccountId,
+            amount: newAmount,
+            description: input.description.trim(),
+          },
+        });
+        if (updated.count === 0)
+          throw new BadRequestException('Transfer not found');
+
+        return tx.accountTransfer.findFirst({
+          where: { id, userId },
+          include: {
+            fromAccount: {
+              select: { id: true, bank: true, nickname: true },
+            },
+            toAccount: {
+              select: { id: true, bank: true, nickname: true },
+            },
+          },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  }
+
+  async cancelTransfer(userId: string, id: string) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const transfer = await tx.accountTransfer.findFirst({
+          where: { id, userId, deletedAt: null },
+        });
+        if (!transfer) throw new BadRequestException('Transfer not found');
+        if (!transfer.toAccountId || transfer.toPaymentSourceId) {
+          throw new BadRequestException(
+            'Only savings-account transfers can be cancelled',
+          );
+        }
+
+        const debit = await tx.savingsAccount.updateMany({
+          where: {
+            id: transfer.toAccountId,
+            userId,
+            deletedAt: null,
+            currentBalance: { gte: transfer.amount },
+          },
+          data: { currentBalance: { decrement: transfer.amount } },
+        });
+        if (debit.count === 0) {
+          throw new BadRequestException(
+            'Cannot cancel: the destination account does not have enough balance',
+          );
+        }
+
+        const credit = await tx.savingsAccount.updateMany({
+          where: {
+            id: transfer.fromAccountId,
+            userId,
+            deletedAt: null,
+          },
+          data: { currentBalance: { increment: transfer.amount } },
+        });
+        if (credit.count === 0) {
+          throw new BadRequestException(
+            'An account linked to this transfer was not found',
+          );
+        }
+
+        const cancelled = await tx.accountTransfer.updateMany({
+          where: { id, userId, deletedAt: null },
+          data: { deletedAt: new Date() },
+        });
+        if (cancelled.count === 0)
+          throw new BadRequestException('Transfer not found');
+
+        return tx.accountTransfer.findFirst({
+          where: { id, userId },
+          include: {
+            fromAccount: {
+              select: { id: true, bank: true, nickname: true },
+            },
+            toAccount: {
+              select: { id: true, bank: true, nickname: true },
+            },
+          },
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 }

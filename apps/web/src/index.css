@@ -1074,6 +1074,36 @@ td small {
   display: flex;
   gap: 6px;
 }
+.transfer-history {
+  margin-top: 16px;
+}
+.transfer-history-header {
+  margin-bottom: 8px;
+}
+.transfer-history-header h2 {
+  margin: 0;
+}
+.transfer-history-header p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.transfer-history-row {
+  align-items: flex-start;
+  gap: 16px;
+  padding: 12px 0;
+}
+.transfer-history-row.transfer-cancelled .transfer-history-detail {
+  opacity: 0.72;
+}
+.transfer-history-actions {
+  align-items: flex-end;
+  min-width: max-content;
+}
+.transfer-status {
+  color: var(--muted);
+  font-size: 11px;
+}
 .plan-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -1501,6 +1531,15 @@ td small {
   }
   .page-header h1 {
     font-size: 23px;
+  }
+  .transfer-history-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .transfer-history-actions {
+    align-items: center;
+    flex-direction: row;
+    justify-content: space-between;
   }
   .table-toolbar {
     align-items: center;

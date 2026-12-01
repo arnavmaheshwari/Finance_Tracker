@@ -1,0 +1,159 @@
+import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import { MyMoneyRepository } from './my-money.repository';
+
+describe('MyMoneyRepository transfer corrections', () => {
+  it('adjusts affected balances by the net change when editing a transfer', async () => {
+    const existing = {
+      id: 'transfer-1',
+      fromAccountId: 'account-a',
+      toAccountId: 'account-b',
+      toPaymentSourceId: null,
+      amount: new Prisma.Decimal(100),
+    };
+    const tx = {
+      accountTransfer: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce(existing)
+          .mockResolvedValueOnce({ ...existing, toAccountId: 'account-c' }),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      savingsAccount: {
+        findMany: vi.fn(async () => [
+          { id: 'account-a' },
+          { id: 'account-b' },
+          { id: 'account-c' },
+        ]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(
+        async (callback: (transaction: typeof tx) => Promise<unknown>) =>
+          callback(tx),
+      ),
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await repository.updateTransfer('user-a', 'transfer-1', {
+      fromAccountId: 'account-a',
+      toAccountId: 'account-c',
+      amount: 120,
+      description: 'Corrected',
+    });
+
+    expect(tx.savingsAccount.updateMany.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'account-a',
+            currentBalance: { gte: new Prisma.Decimal(20) },
+          }),
+          data: { currentBalance: { decrement: new Prisma.Decimal(20) } },
+        }),
+      ],
+      [
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 'account-b',
+            currentBalance: { gte: new Prisma.Decimal(100) },
+          }),
+          data: { currentBalance: { decrement: new Prisma.Decimal(100) } },
+        }),
+      ],
+      [
+        expect.objectContaining({
+          where: expect.objectContaining({ id: 'account-c' }),
+          data: { currentBalance: { increment: new Prisma.Decimal(120) } },
+        }),
+      ],
+    ]);
+  });
+
+  it('reverses balances and keeps cancelled transfers in history', async () => {
+    const existing = {
+      id: 'transfer-1',
+      fromAccountId: 'account-a',
+      toAccountId: 'account-b',
+      toPaymentSourceId: null,
+      amount: new Prisma.Decimal(100),
+    };
+    const tx = {
+      accountTransfer: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce(existing)
+          .mockResolvedValueOnce({ ...existing, deletedAt: new Date() }),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      savingsAccount: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(
+        async (callback: (transaction: typeof tx) => Promise<unknown>) =>
+          callback(tx),
+      ),
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await repository.cancelTransfer('user-a', 'transfer-1');
+
+    expect(tx.savingsAccount.updateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'account-b',
+          currentBalance: { gte: new Prisma.Decimal(100) },
+        }),
+        data: { currentBalance: { decrement: new Prisma.Decimal(100) } },
+      }),
+    );
+    expect(tx.savingsAccount.updateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'account-a' }),
+        data: { currentBalance: { increment: new Prisma.Decimal(100) } },
+      }),
+    );
+    expect(tx.accountTransfer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'transfer-1', userId: 'user-a', deletedAt: null },
+        data: { deletedAt: expect.any(Date) },
+      }),
+    );
+  });
+
+  it('refuses to cancel if the destination cannot cover the reversal', async () => {
+    const tx = {
+      accountTransfer: {
+        findFirst: vi.fn(async () => ({
+          id: 'transfer-1',
+          fromAccountId: 'account-a',
+          toAccountId: 'account-b',
+          toPaymentSourceId: null,
+          amount: new Prisma.Decimal(100),
+        })),
+        updateMany: vi.fn(),
+      },
+      savingsAccount: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(
+        async (callback: (transaction: typeof tx) => Promise<unknown>) =>
+          callback(tx),
+      ),
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await expect(
+      repository.cancelTransfer('user-a', 'transfer-1'),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(tx.accountTransfer.updateMany).not.toHaveBeenCalled();
+  });
+});

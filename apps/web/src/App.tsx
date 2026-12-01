@@ -4278,6 +4278,7 @@ function MyMoneyPage({ token }: { token: string }) {
   });
   const [transferOpen, setTransferOpen] = useState(false);
   const [transfer, setTransfer] = useState<Record<string, string>>({});
+  const [editingTransfer, setEditingTransfer] = useState<any>();
   const refresh = () =>
     api<any>(token, '/api/my-money')
       .then(setData)
@@ -4318,23 +4319,49 @@ function MyMoneyPage({ token }: { token: string }) {
     e.preventDefault();
     try {
       const [destinationType, destinationId] = (transfer.to || '').split(':');
-      await api(token, '/api/my-money/transfers', {
-        method: 'POST',
-        body: JSON.stringify({
-          fromAccountId: transfer.from,
-          ...(destinationType === 'card'
-            ? { toPaymentSourceId: destinationId }
-            : { toAccountId: destinationId }),
-          amount: Number(transfer.amount),
-          description: transfer.description || undefined,
-        }),
-      });
+      const body = {
+        fromAccountId: transfer.from,
+        ...(destinationType === 'card'
+          ? { toPaymentSourceId: destinationId }
+          : { toAccountId: destinationId }),
+        amount: Number(transfer.amount),
+        description: transfer.description || undefined,
+      };
+      await api(
+        token,
+        editingTransfer
+          ? `/api/my-money/transfers/${editingTransfer.id}`
+          : '/api/my-money/transfers',
+        {
+          method: editingTransfer ? 'PATCH' : 'POST',
+          body: JSON.stringify(body),
+        },
+      );
       setTransferOpen(false);
       setTransfer({});
+      setEditingTransfer(undefined);
       setError('');
-      refresh();
+      await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not transfer money');
+      setError(e instanceof Error ? e.message : 'Could not save transfer');
+    }
+  };
+  const cancelTransfer = async (item: any) => {
+    if (
+      !window.confirm(
+        'Cancel this bank transfer? Balances will be reversed, and the cancelled record will remain in history.',
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/my-money/transfers/${item.id}/cancel`, {
+        method: 'PATCH',
+      });
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not cancel transfer');
     }
   };
   const updateFundAmount = async (e: React.FormEvent) => {
@@ -4484,7 +4511,11 @@ function MyMoneyPage({ token }: { token: string }) {
             <button
               className="secondary-button"
               type="button"
-              onClick={() => setTransferOpen(true)}
+              onClick={() => {
+                setEditingTransfer(undefined);
+                setTransfer({});
+                setTransferOpen(true);
+              }}
             >
               ↔ <span>Transfer</span>
             </button>
@@ -4714,25 +4745,120 @@ function MyMoneyPage({ token }: { token: string }) {
               )}
             </section>
           </div>
+          <section className="panel transfer-history">
+            <div className="transfer-history-header">
+              <div>
+                <h2>Transfer history</h2>
+                <p>
+                  Bank transfers and card repayments, including cancellations.
+                </p>
+              </div>
+            </div>
+            {data.transfers.length ? (
+              data.transfers.map((item: any) => {
+                const isBankTransfer = Boolean(item.toAccountId);
+                const cancelled = Boolean(item.deletedAt);
+                const fromName =
+                  item.fromAccount?.nickname ||
+                  item.fromAccount?.bank ||
+                  'Account';
+                const toName = isBankTransfer
+                  ? item.toAccount?.nickname ||
+                    item.toAccount?.bank ||
+                    'Account'
+                  : item.toPaymentSource?.name || 'Credit card';
+                return (
+                  <article
+                    className={`asset-row transfer-history-row ${cancelled ? 'transfer-cancelled' : ''}`}
+                    key={item.id}
+                  >
+                    <div className="transfer-history-detail">
+                      <strong>
+                        {fromName} →{' '}
+                        {isBankTransfer ? toName : `Repay ${toName}`}
+                      </strong>
+                      <p>
+                        {formatDateInIst(item.date)}
+                        {item.description ? ` · ${item.description}` : ''}
+                      </p>
+                      {cancelled && item.deletedAt && (
+                        <p>Cancelled {formatDateInIst(item.deletedAt)}</p>
+                      )}
+                    </div>
+                    <div className="asset-row-actions transfer-history-actions">
+                      <b>{currency(item.amount)}</b>
+                      {cancelled ? (
+                        <span className="transfer-status">Cancelled</span>
+                      ) : isBankTransfer ? (
+                        <div className="inline-actions">
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                              setEditingTransfer(item);
+                              setTransfer({
+                                from: item.fromAccountId,
+                                to: `account:${item.toAccountId}`,
+                                amount: String(item.amount),
+                                description: item.description || '',
+                              });
+                              setError('');
+                              setTransferOpen(true);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            className="secondary-button danger-button"
+                            type="button"
+                            onClick={() => void cancelTransfer(item)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="transfer-status">Card repayment</span>
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            ) : (
+              <EmptyState
+                title="No transfers yet"
+                detail="Completed transfers and card repayments will appear here."
+              />
+            )}
+          </section>
         </>
       )}
       {transferOpen && (
         <div className="modal-backdrop">
           <section className="modal">
             <div className="modal-header">
-              <h2>Transfer or repay card</h2>
+              <h2>
+                {editingTransfer
+                  ? 'Edit bank transfer'
+                  : 'Transfer or repay card'}
+              </h2>
               <button
                 className="icon-button"
                 type="button"
-                onClick={() => setTransferOpen(false)}
+                onClick={() => {
+                  setTransferOpen(false);
+                  setEditingTransfer(undefined);
+                  setTransfer({});
+                }}
               >
                 ×
               </button>
             </div>
-            <p>
-              Card repayments reduce both the bank balance and the amount owed;
-              they are not recorded as a second expense.
-            </p>
+            {!editingTransfer && (
+              <p>
+                Card repayments reduce both the bank balance and the amount
+                owed; they are not recorded as a second expense.
+              </p>
+            )}
             <form className="form-grid" onSubmit={submitTransfer}>
               <label>
                 From
@@ -4752,7 +4878,9 @@ function MyMoneyPage({ token }: { token: string }) {
                 </select>
               </label>
               <label>
-                To account or credit card
+                {editingTransfer
+                  ? 'To savings account'
+                  : 'To account or credit card'}
                 <select
                   value={transfer.to || ''}
                   onChange={(e) =>
@@ -4766,14 +4894,15 @@ function MyMoneyPage({ token }: { token: string }) {
                       {a.nickname || a.bank} · {currency(a.currentBalance)}
                     </option>
                   ))}
-                  {data?.paymentSources
-                    .filter((source: Source) => source.type === 'CREDIT_CARD')
-                    .map((source: Source) => (
-                      <option key={source.id} value={`card:${source.id}`}>
-                        Repay {source.name} · owed{' '}
-                        {currency(source.currentBalance)}
-                      </option>
-                    ))}
+                  {!editingTransfer &&
+                    data?.paymentSources
+                      .filter((source: Source) => source.type === 'CREDIT_CARD')
+                      .map((source: Source) => (
+                        <option key={source.id} value={`card:${source.id}`}>
+                          Repay {source.name} · owed{' '}
+                          {currency(source.currentBalance)}
+                        </option>
+                      ))}
                 </select>
               </label>
               <label>
@@ -4808,7 +4937,7 @@ function MyMoneyPage({ token }: { token: string }) {
                   transfer.to === `account:${transfer.from}`
                 }
               >
-                Complete transfer
+                {editingTransfer ? 'Save changes' : 'Complete transfer'}
               </button>
             </form>
           </section>
