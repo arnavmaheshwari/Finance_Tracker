@@ -35,6 +35,7 @@ describe('MonthlyPlanService', () => {
   it('returns an empty plan instead of null when no month has been saved', async () => {
     const service = new MonthlyPlanService({
       findByMonth: vi.fn(async () => null),
+      findMostRecentBefore: vi.fn(async () => null),
     } as never);
 
     await expect(service.get('user-a', '2026-11')).resolves.toMatchObject({
@@ -43,6 +44,33 @@ describe('MonthlyPlanService', () => {
       categories: [],
       remaining: 0,
     });
+  });
+
+  it('reuses the most recent earlier plan for a new month without saving a copy', async () => {
+    const savedPlan = {
+      month: new Date('2026-11-01T00:00:00.000Z'),
+      pluxeeSalary: 12000,
+      savingsSalary: 85000,
+      categories: [{ name: 'Rent', amount: 30000 }],
+    };
+    const repository = {
+      findByMonth: vi.fn(async () => null),
+      findMostRecentBefore: vi.fn(async () => savedPlan),
+      upsert: vi.fn(),
+    };
+    const service = new MonthlyPlanService(repository as never);
+
+    await expect(service.get('user-a', '2026-12')).resolves.toMatchObject({
+      pluxeeSalary: 12000,
+      savingsSalary: 85000,
+      categories: [{ name: 'Rent', amount: 30000 }],
+      remainingBySource: { pluxee: 12000, savingsSalary: 55000 },
+    });
+    expect(repository.findMostRecentBefore).toHaveBeenCalledWith(
+      'user-a',
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(repository.upsert).not.toHaveBeenCalled();
   });
 
   it('rejects duplicate category names case-insensitively', async () => {

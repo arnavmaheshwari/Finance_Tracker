@@ -12,6 +12,14 @@ export class MonthlyPlanRepository {
     });
   }
 
+  findMostRecentBefore(userId: string, month: Date) {
+    return this.prisma.monthlyPlan.findFirst({
+      where: { userId, month: { lt: month }, deletedAt: null },
+      orderBy: { month: 'desc' },
+      include: { categories: { orderBy: { createdAt: 'asc' } } },
+    });
+  }
+
   async upsert(
     userId: string,
     month: Date,

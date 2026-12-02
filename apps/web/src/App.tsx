@@ -1538,7 +1538,6 @@ function MonthlyPlanPage({ token }: { token: string }) {
     0,
   );
   const remainingSavings = Number(incomePlan.savingsSalary) - planned;
-  const remainingPluxee = Number(incomePlan.pluxeeSalary);
   return (
     <>
       <PageHeader
@@ -1681,12 +1680,6 @@ function MonthlyPlanPage({ token }: { token: string }) {
             <hr />
             <p>Pluxee salary</p>
             <h2>{currency(incomePlan.pluxeeSalary)}</h2>
-            <p>Pluxee remaining (not allocated to categories)</p>
-            <h2 className="positive">{currency(remainingPluxee)}</h2>
-            <small>
-              Budget categories are deducted from savings salary; Pluxee is
-              tracked separately.
-            </small>
           </aside>
         </div>
       )}

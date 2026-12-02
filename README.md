@@ -156,7 +156,10 @@ password.
   failed syncs keep the last saved NAV visible. NAV data may be delayed or
   inaccurate; verify valuations in MyWealth.
 - **Monthly Plan:** enter salary estimates and add the categories you want to
-  plan. Record actual salary receipts as credit transactions separately.
+  plan. A month with no saved plan reuses the most recent earlier plan without
+  automatically saving or changing it; edits take effect only when you save.
+  The Pluxee summary shows its salary separately. Record actual salary receipts
+  as credit transactions separately.
 - **Reminders:** add bills and recurring payments, then review their dates in
   the calendar. Upcoming reminders alert up to 24 hours ahead across app tabs;
   overdue reminders stay visible until you reschedule or close them. You can

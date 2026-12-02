@@ -25,7 +25,9 @@ export class MonthlyPlanService {
 
   async get(userId: string, monthValue?: string) {
     const month = this.monthStart(monthValue);
-    const plan = await this.repository.findByMonth(userId, month);
+    const plan =
+      (await this.repository.findByMonth(userId, month)) ??
+      (await this.repository.findMostRecentBefore(userId, month));
     return this.withRemaining(
       plan ?? { month, pluxeeSalary: 0, savingsSalary: 0, categories: [] },
     );
