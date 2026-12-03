@@ -74,17 +74,18 @@ const isBankBackedSource = (source?: Source) =>
 const supportsLinkedAccount = (source?: Source) =>
   isBankBackedSource(source) || source?.type === 'CREDIT_CARD';
 
-const sourceLabel = (source: Source) => {
+export const sourceLabel = (source: Source) => {
+  const name = source.type === 'CASH' ? `${source.name} (Cash)` : source.name;
   if (isBankBackedSource(source) || source.currentBalance == null) {
-    return source.name;
+    return name;
   }
   if (source.type === 'CREDIT_CARD' && source.creditLimit != null) {
     const available =
       Number(source.creditLimit) - Number(source.currentBalance);
-    return `${source.name} · available ${currency(available)} of ${currency(source.creditLimit)}`;
+    return `${name} · available ${currency(available)} of ${currency(source.creditLimit)}`;
   }
   const balanceType = source.type === 'CREDIT_CARD' ? 'owed' : 'available';
-  return `${source.name} · ${balanceType} ${currency(source.currentBalance)}`;
+  return `${name} · ${balanceType} ${currency(source.currentBalance)}`;
 };
 
 const creditLimitWarning = (source: Source, projectedOwed: number) => {

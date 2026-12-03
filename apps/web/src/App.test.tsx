@@ -8,6 +8,7 @@ import {
   groupTransactionRows,
   matchesTransactionFilters,
   mutualFundCurrentValue,
+  sourceLabel,
   transactionSpendingTotals,
 } from './App';
 
@@ -52,6 +53,17 @@ describe('App', () => {
         currentNav: null,
       }),
     ).toBe(5000);
+  });
+
+  it('labels cash payment sources as cash in transaction source options', () => {
+    expect(
+      sourceLabel({
+        id: 'everyday-cash',
+        name: 'Everyday',
+        type: 'CASH',
+        currentBalance: 250,
+      }),
+    ).toContain('Everyday (Cash)');
   });
 
   it('breaks dashboard liquid balances into savings, cash, and Pluxee only', () => {
