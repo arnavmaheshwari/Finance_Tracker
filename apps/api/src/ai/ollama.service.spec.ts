@@ -103,10 +103,82 @@ describe('OllamaService', () => {
     const service = new OllamaService();
 
     await expect(
-      service.proposeNaturalLanguage('Spent 125 on food via UPI'),
+      service.proposeNaturalLanguage('Spent 125 on food via UPI', '2026-12-07'),
     ).resolves.toMatchObject({
       confirmed: false,
-      proposal: { amount: 125, subCategory: 'Food' },
+      proposal: {
+        amount: 125,
+        subCategory: 'Food',
+        date: '2026-11-15',
+        category: 'NEEDS',
+      },
+    });
+  });
+
+  it('normalizes a model category of Need and honors an explicit user correction', async () => {
+    process.env.OLLAMA_HOST = '127.0.0.1';
+    process.env.OLLAMA_PORT = '11434';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              response: JSON.stringify({
+                amount: 10,
+                category: 'WANTS',
+                subCategory: 'Ice cream',
+                sourceName: 'UPI',
+                date: '2023-12-05',
+                type: 'DEBIT',
+              }),
+            }),
+          ),
+      ),
+    );
+    const service = new OllamaService();
+
+    await expect(
+      service.proposeNaturalLanguage(
+        'Spent ₹10 on ice cream via ICICI Bank, used UPI on 5th December. It is a Need',
+        '2026-12-07',
+      ),
+    ).resolves.toMatchObject({
+      proposal: {
+        category: 'NEEDS',
+        date: '2026-12-05',
+      },
+    });
+  });
+
+  it('uses the supplied current date when the model omits a date', async () => {
+    process.env.OLLAMA_HOST = '127.0.0.1';
+    process.env.OLLAMA_PORT = '11434';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, options: RequestInit) => {
+        expect(JSON.parse(String(options.body)).prompt).toContain(
+          'current date is 2026-12-07',
+        );
+        return new Response(
+          JSON.stringify({
+            response: JSON.stringify({
+              amount: 10,
+              category: 'Need',
+              subCategory: 'Food',
+              sourceName: 'UPI',
+              type: 'DEBIT',
+            }),
+          }),
+        );
+      }),
+    );
+    const service = new OllamaService();
+
+    await expect(
+      service.proposeNaturalLanguage('Spent 10 on food via UPI', '2026-12-07'),
+    ).resolves.toMatchObject({
+      proposal: { date: '2026-12-07', category: 'NEEDS' },
     });
   });
 

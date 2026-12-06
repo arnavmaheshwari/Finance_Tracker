@@ -26,7 +26,7 @@ export class AiController {
   }
 
   @Post('propose')
-  propose(@Body() body: { text: string }) {
-    return this.ollama.proposeNaturalLanguage(body.text);
+  propose(@Body() body: { text: string; today?: string }) {
+    return this.ollama.proposeNaturalLanguage(body.text, body.today);
   }
 }

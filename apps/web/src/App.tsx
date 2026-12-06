@@ -66,6 +66,60 @@ const sourceBalanceTotal = (sources: Source[]) =>
     0,
   );
 
+const normalizeOptionName = (value: string) =>
+  value
+    .toLocaleLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+const nameAppearsInText = (text: string, name: string) => {
+  const normalizedText = ` ${normalizeOptionName(text)} `;
+  const normalizedName = normalizeOptionName(name);
+  return Boolean(
+    normalizedName && normalizedText.includes(` ${normalizedName} `),
+  );
+};
+
+export const matchPaymentSource = (
+  text: string,
+  suggestedName: string,
+  sources: Source[],
+) => {
+  const match = [...sources]
+    .filter(
+      (source) =>
+        nameAppearsInText(text, source.name) ||
+        normalizeOptionName(source.name) === normalizeOptionName(suggestedName),
+    )
+    .sort(
+      (left, right) =>
+        normalizeOptionName(right.name).length -
+        normalizeOptionName(left.name).length,
+    )[0];
+  return match || (sources.length === 1 ? sources[0] : undefined);
+};
+
+export const matchBankAccount = (text: string, accounts: BankAccount[]) => {
+  const match = [...accounts]
+    .filter(
+      (account) =>
+        nameAppearsInText(text, account.bank) ||
+        Boolean(account.nickname && nameAppearsInText(text, account.nickname)),
+    )
+    .sort((left, right) => {
+      const leftLength = Math.max(
+        normalizeOptionName(left.bank).length,
+        normalizeOptionName(left.nickname || '').length,
+      );
+      const rightLength = Math.max(
+        normalizeOptionName(right.bank).length,
+        normalizeOptionName(right.nickname || '').length,
+      );
+      return rightLength - leftLength;
+    })[0];
+  return match || (accounts.length === 1 ? accounts[0] : undefined);
+};
+
 const isBankBackedSource = (source?: Source) =>
   Boolean(
     source && ['UPI', 'DEBIT_CARD', 'BANK_TRANSFER'].includes(source.type),
@@ -2122,8 +2176,8 @@ function AIPage({ token }: { token: string }) {
       .then(([sourceRows, money]) => {
         setSources(sourceRows);
         setAccounts(money.accounts);
-        setSourceId(sourceRows[0]?.id || '');
-        setAccountId(money.accounts[0]?.id || '');
+        setSourceId('');
+        setAccountId('');
       })
       .catch((e) => setMessage(e.message));
     api<any>(token, '/api/ai/status')
@@ -2137,19 +2191,25 @@ function AIPage({ token }: { token: string }) {
     try {
       const data = await api<any>(token, '/api/ai/propose', {
         method: 'POST',
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, today: dateKey(new Date()) }),
       });
       const nextProposal = {
         ...data.proposal,
         type: data.proposal.type || 'DEBIT',
       };
       setProposal(nextProposal);
-      const suggestedSource = sources.find(
-        (source) =>
-          source.name.toLowerCase() ===
-          String(nextProposal.sourceName || '').toLowerCase(),
+      const suggestedSource = matchPaymentSource(
+        text,
+        String(nextProposal.sourceName || ''),
+        sources,
       );
-      if (suggestedSource) setSourceId(suggestedSource.id);
+      setSourceId(suggestedSource?.id || '');
+      const suggestedAccount = matchBankAccount(text, accounts);
+      setAccountId(
+        suggestedSource && isBankBackedSource(suggestedSource)
+          ? suggestedAccount?.id || ''
+          : '',
+      );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'AI proposal unavailable');
     } finally {
@@ -2221,6 +2281,21 @@ function AIPage({ token }: { token: string }) {
   };
   const confirm = async () => {
     const source = sources.find((s) => s.id === sourceId);
+    if (
+      !Number.isFinite(Number(proposal?.amount)) ||
+      Number(proposal.amount) <= 0
+    ) {
+      setMessage('Enter an amount greater than zero.');
+      return;
+    }
+    if (!proposal?.date) {
+      setMessage('Choose a transaction date.');
+      return;
+    }
+    if (!String(proposal.subCategory || '').trim()) {
+      setMessage('Enter a sub-category.');
+      return;
+    }
     if (!source) {
       setMessage('Create a payment source before confirming.');
       return;
@@ -2240,8 +2315,8 @@ function AIPage({ token }: { token: string }) {
       await api(token, '/api/transactions', {
         method: 'POST',
         body: JSON.stringify({
-          amount: proposal.amount,
-          date: proposal.date || new Date().toISOString(),
+          amount: Number(proposal.amount),
+          date: istDateToISOString(proposal.date),
           category:
             proposal.type === 'CREDIT'
               ? 'INCOME'
@@ -2254,6 +2329,8 @@ function AIPage({ token }: { token: string }) {
         }),
       });
       setProposal(undefined);
+      setSourceId('');
+      setAccountId('');
       setText('');
       setMessage('Transaction saved.');
       window.dispatchEvent(new Event('ft-refresh'));
@@ -2275,122 +2352,211 @@ function AIPage({ token }: { token: string }) {
               ? `Ollama connected · ${status.model} installed`
               : `Ollama unavailable${status?.reason ? ` · ${status.reason}` : ''} · manual entry still works`}
           </div>
-          <div className="chat-empty">
-            <div className="ai-orb">✦</div>
-            <h2>What happened?</h2>
-            <p>Describe income or spending, then review before saving.</p>
-          </div>
+          {proposal ? (
+            <div className="ai-entry-summary">
+              <span>Entry being reviewed</span>
+              <p>{text}</p>
+            </div>
+          ) : (
+            <div className="chat-empty">
+              <div className="ai-orb">✦</div>
+              <h2>What happened?</h2>
+              <p>
+                Describe the amount, what it was for, payment method, account,
+                and date. Add a correction such as “It is a Need” if needed.
+              </p>
+            </div>
+          )}
           <form className="chat-form" onSubmit={propose}>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Received ₹50,000 salary into HDFC, or spent ₹450 via UPI"
-              rows={3}
+              placeholder="Spent ₹450 on groceries via UPI using ICICI Bank on 5 Dec. It is a Need."
+              rows={4}
+              aria-label="Describe transaction or correction"
             />
             <button
               className="primary-button"
               type="submit"
               disabled={loading || !text.trim()}
             >
-              {loading ? 'Thinking…' : 'Review with AI'}
+              {loading
+                ? 'Thinking…'
+                : proposal
+                  ? 'Review again'
+                  : 'Review with AI'}
               <span>→</span>
             </button>
           </form>
         </section>
         <aside className="panel proposal-panel">
-          <h2>Review</h2>
+          <div className="proposal-heading">
+            <div>
+              <p className="eyebrow">AI suggestion</p>
+              <h2>Review transaction</h2>
+            </div>
+            {proposal && (
+              <span className="proposal-review-badge">Check before saving</span>
+            )}
+          </div>
           {proposal ? (
             <>
-              <dl>
-                <div>
-                  <dt>Amount</dt>
-                  <dd>{currency(proposal.amount)}</dd>
-                </div>
-                <div>
-                  <dt>Category</dt>
-                  <dd>{proposal.category}</dd>
-                </div>
-                <div>
-                  <dt>Sub-category</dt>
-                  <dd>{proposal.subCategory}</dd>
-                </div>
-                <div>
-                  <dt>Type</dt>
-                  <dd>
-                    {proposal.type === 'CREDIT'
-                      ? 'Credit — income'
-                      : 'Debit — expense'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Date</dt>
-                  <dd>
-                    {proposal.date
-                      ? new Date(proposal.date).toLocaleDateString('en-IN')
-                      : 'Today'}
-                  </dd>
-                </div>
-              </dl>
-              <label>
-                Transaction type
-                <select
-                  value={proposal.type || 'DEBIT'}
-                  onChange={(e) => {
-                    const type = e.target.value as 'DEBIT' | 'CREDIT';
-                    setProposal({
-                      ...proposal,
-                      type,
-                      category: type === 'CREDIT' ? 'INCOME' : 'NEEDS',
-                    });
-                  }}
-                >
-                  <option value="DEBIT">Debit — expense / money out</option>
-                  <option value="CREDIT">Credit — income / money in</option>
-                </select>
-              </label>
-              <label>
-                Payment source
-                <select
-                  value={sourceId}
-                  onChange={(e) => {
-                    setSourceId(e.target.value);
-                    setAccountId(accounts[0]?.id || '');
-                  }}
-                >
-                  <option value="">Select source</option>
-                  {sources.map((source) => (
-                    <option key={source.id} value={source.id}>
-                      {sourceLabel(source)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {isBankBackedSource(
-                sources.find((source) => source.id === sourceId),
-              ) && (
+              <p className="proposal-edit-hint">
+                Review the fields and edit anything the AI got wrong. You can
+                also revise your description and ask again.
+              </p>
+              <div className="ai-proposal-fields">
                 <label>
-                  Bank account
+                  Amount (INR, ₹)
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={proposal.amount}
+                    onChange={(e) =>
+                      setProposal({ ...proposal, amount: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Date
+                  <input
+                    type="date"
+                    value={proposal.date || dateKey(new Date())}
+                    onChange={(e) =>
+                      setProposal({ ...proposal, date: e.target.value })
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Transaction type
                   <select
-                    value={accountId}
-                    onChange={(e) => setAccountId(e.target.value)}
+                    value={proposal.type || 'DEBIT'}
+                    onChange={(e) => {
+                      const type = e.target.value as 'DEBIT' | 'CREDIT';
+                      setProposal({
+                        ...proposal,
+                        type,
+                        category: type === 'CREDIT' ? 'INCOME' : 'NEEDS',
+                      });
+                    }}
                   >
-                    <option value="">Select bank account</option>
-                    {accounts.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.nickname || account.bank}
+                    <option value="DEBIT">Debit — money out</option>
+                    <option value="CREDIT">Credit — money in</option>
+                  </select>
+                </label>
+                <label>
+                  Category
+                  <select
+                    value={
+                      proposal.type === 'CREDIT' ? 'INCOME' : proposal.category
+                    }
+                    disabled={proposal.type === 'CREDIT'}
+                    onChange={(e) =>
+                      setProposal({ ...proposal, category: e.target.value })
+                    }
+                  >
+                    {proposal.type === 'CREDIT' ? (
+                      <option value="INCOME">Income</option>
+                    ) : (
+                      <>
+                        <option value="NEEDS">Need</option>
+                        <option value="WANTS">Want</option>
+                        <option value="INVESTMENTS">Investment</option>
+                      </>
+                    )}
+                  </select>
+                </label>
+                <label>
+                  Sub-category
+                  <input
+                    value={proposal.subCategory}
+                    onChange={(e) =>
+                      setProposal({
+                        ...proposal,
+                        subCategory: e.target.value,
+                      })
+                    }
+                    required
+                  />
+                </label>
+                <label>
+                  Payment source
+                  <select
+                    value={sourceId}
+                    onChange={(e) => {
+                      setSourceId(e.target.value);
+                      setAccountId(accounts.length === 1 ? accounts[0].id : '');
+                    }}
+                    required
+                  >
+                    <option value="">Select payment source</option>
+                    {sources.map((source) => (
+                      <option key={source.id} value={source.id}>
+                        {sourceLabel(source)}
                       </option>
                     ))}
                   </select>
                 </label>
-              )}
-              <button className="primary-button wide" onClick={confirm}>
-                Confirm and save
-              </button>
+                {isBankBackedSource(
+                  sources.find((source) => source.id === sourceId),
+                ) && (
+                  <label>
+                    Bank account
+                    <select
+                      value={accountId}
+                      onChange={(e) => setAccountId(e.target.value)}
+                      required
+                    >
+                      <option value="">Select bank account</option>
+                      {accounts.map((account) => (
+                        <option key={account.id} value={account.id}>
+                          {account.nickname || account.bank}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label className="ai-note-field">
+                  Note (optional)
+                  <textarea
+                    rows={2}
+                    value={proposal.note || ''}
+                    onChange={(e) =>
+                      setProposal({ ...proposal, note: e.target.value })
+                    }
+                    placeholder="Add a note"
+                  />
+                </label>
+              </div>
+              <div className="ai-proposal-actions">
+                <button
+                  className="secondary-button danger-button"
+                  type="button"
+                  onClick={() => {
+                    setProposal(undefined);
+                    setSourceId('');
+                    setAccountId('');
+                    setMessage('');
+                  }}
+                >
+                  Reject suggestion
+                </button>
+                <button
+                  className="primary-button"
+                  type="button"
+                  onClick={confirm}
+                >
+                  Confirm and save
+                </button>
+              </div>
             </>
           ) : (
             <EmptyState
-              title="No proposal yet"
-              detail="Describe a transaction to see a confirm-before-save preview."
+              title="Your review will appear here"
+              detail="Nothing is saved until you confirm. Suggestions are editable before saving."
             />
           )}
           {message && (

@@ -29,7 +29,10 @@ database. Optional AI features use a locally running Ollama model.
   for upcoming and overdue items, and review closed reminders with notes.
   Reminders and fixed-deposit maturities appear on the calendar.
 - **AI Assistant:** use Ollama locally for spending insights and reviewed
-  natural-language transaction proposals.
+  natural-language transaction proposals. Proposals match mentioned payment
+  methods and bank accounts where possible, and remain editable—including
+  category and date—before saving. Revise the description to request another
+  suggestion or reject it without saving.
 - **Interface:** responsive, collapsible navigation, light/dark themes, and
   consistent INR (₹) labels and formatting across amounts, charts, and
   spending insights.
@@ -170,7 +173,10 @@ password.
 - **Quick add:** the transaction date defaults to today in India time and can
   be changed for back-dated entries.
 - **AI Assistant:** generate monthly insights or describe a transaction and
-  review the proposed entry before saving it.
+  review the proposed entry before saving it. Include the payment method and
+  bank (for example, “via UPI using ICICI Bank”). The proposed fields can be
+  edited manually, the description can be revised and reviewed again, or the
+  entire suggestion can be rejected.
 
 ## Security and privacy
 

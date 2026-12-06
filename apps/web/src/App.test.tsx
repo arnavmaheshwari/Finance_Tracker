@@ -7,6 +7,8 @@ import {
   formatInsightAmounts,
   groupTransactionRows,
   matchesTransactionFilters,
+  matchBankAccount,
+  matchPaymentSource,
   mutualFundCurrentValue,
   sourceLabel,
   transactionSpendingTotals,
@@ -64,6 +66,23 @@ describe('App', () => {
         currentBalance: 250,
       }),
     ).toContain('Everyday (Cash)');
+  });
+
+  it('matches a named bank account and payment method from the AI description', () => {
+    const accounts = [
+      { id: 'axis', bank: 'Axis Bank', currentBalance: 0 },
+      { id: 'icici', bank: 'ICICI Bank', currentBalance: 0 },
+    ];
+    const sources = [
+      { id: 'upi', name: 'UPI', type: 'UPI' },
+      { id: 'cash', name: 'Cash', type: 'CASH' },
+    ];
+    const description = 'Spent ₹10 via ICICI Bank, used UPI on 5th December';
+
+    expect(matchBankAccount(description, accounts)?.id).toBe('icici');
+    expect(matchPaymentSource(description, 'ICICI Bank', sources)?.id).toBe(
+      'upi',
+    );
   });
 
   it('breaks dashboard liquid balances into savings, cash, and Pluxee only', () => {

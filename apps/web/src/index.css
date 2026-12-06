@@ -1436,13 +1436,14 @@ td small {
 }
 .ai-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
+  align-items: start;
+  gap: 18px;
 }
 .ai-chat {
-  min-height: 560px;
   display: flex;
   flex-direction: column;
+  gap: 18px;
 }
 .ai-status {
   color: var(--muted);
@@ -1463,12 +1464,16 @@ td small {
 }
 .chat-empty {
   text-align: center;
-  margin: auto;
+  margin: 0;
+  padding: 28px 20px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--panel2);
 }
 .ai-orb {
-  width: 66px;
-  height: 66px;
-  border-radius: 20px;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
   background: linear-gradient(135deg, #2563eb, #7c3aed);
   color: white;
   display: grid;
@@ -1477,40 +1482,122 @@ td small {
   font-size: 27px;
 }
 .chat-empty h2 {
-  margin: 16px 0 7px;
+  margin: 12px 0 6px;
+  font-size: 17px;
 }
 .chat-empty p {
+  max-width: 430px;
+  margin: 0 auto;
   color: var(--muted);
   font-size: 13px;
+  line-height: 1.55;
 }
 .chat-form {
   display: flex;
-  gap: 10px;
+  align-items: flex-end;
+  gap: 12px;
 }
 .chat-form textarea {
   flex: 1;
-  resize: none;
+  min-width: 0;
+  min-height: 104px;
+  resize: vertical;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
   color: var(--text);
   padding: 12px;
+  line-height: 1.5;
 }
-.proposal-panel dl {
-  margin: 0;
+.chat-form .primary-button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
-.proposal-panel dl div {
+.ai-entry-summary {
+  min-height: 120px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel2);
+}
+.ai-entry-summary span,
+.proposal-review-badge {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ai-entry-summary p {
+  margin: 10px 0 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.proposal-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.proposal-heading h2 {
+  margin-bottom: 0;
+}
+.proposal-heading .eyebrow {
+  margin: 0 0 5px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.proposal-review-badge {
+  padding: 6px 9px;
+  border-radius: 999px;
+  background: var(--panel2);
+  white-space: nowrap;
+}
+.proposal-edit-hint {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ai-proposal-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ai-proposal-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ai-proposal-fields input,
+.ai-proposal-fields select,
+.ai-proposal-fields textarea {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  padding: 0 10px;
+}
+.ai-proposal-fields textarea {
+  height: auto;
+  padding: 10px;
+  resize: vertical;
+}
+.ai-proposal-fields .ai-note-field {
+  grid-column: 1 / -1;
+}
+.ai-proposal-actions {
   display: flex;
   justify-content: space-between;
-  border-bottom: 1px solid var(--border);
-  padding: 12px 0;
-}
-.proposal-panel dt {
-  color: var(--muted);
-}
-.proposal-panel dd {
-  margin: 0;
-  font-weight: 750;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
 }
 .ai-insights-panel {
   margin-top: 16px;
@@ -1659,6 +1746,9 @@ td small {
   .stats-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .ai-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .transaction-filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1788,6 +1878,18 @@ td small {
   }
 }
 @media (max-width: 520px) {
+  .ai-proposal-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-proposal-fields .ai-note-field {
+    grid-column: auto;
+  }
+  .ai-proposal-actions {
+    flex-direction: column-reverse;
+  }
+  .ai-proposal-actions button {
+    width: 100%;
+  }
   .topbar {
     padding: 0 12px;
   }
