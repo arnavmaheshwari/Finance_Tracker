@@ -3,6 +3,38 @@ import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MyMoneyRepository } from './my-money.repository';
 
+describe('MyMoneyRepository mutual fund removal', () => {
+  it('soft-deletes only the active fund owned by the requesting user', async () => {
+    const prisma = {
+      mutualFund: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await expect(
+      repository.deleteFund('user-a', 'fund-1'),
+    ).resolves.toEqual({ success: true });
+    expect(prisma.mutualFund.updateMany).toHaveBeenCalledWith({
+      where: { id: 'fund-1', userId: 'user-a', deletedAt: null },
+      data: { deletedAt: expect.any(Date) },
+    });
+  });
+
+  it('reports when the fund is missing or is not owned by the user', async () => {
+    const prisma = {
+      mutualFund: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await expect(
+      repository.deleteFund('user-a', 'fund-1'),
+    ).rejects.toThrow('Mutual fund not found');
+  });
+});
+
 describe('MyMoneyRepository transfer corrections', () => {
   it('adjusts affected balances by the net change when editing a transfer', async () => {
     const existing = {

@@ -101,6 +101,16 @@ export class MyMoneyRepository {
     });
   }
 
+  async deleteFund(userId: string, id: string) {
+    const deleted = await this.prisma.mutualFund.updateMany({
+      where: { id, userId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (deleted.count === 0)
+      throw new BadRequestException('Mutual fund not found');
+    return { success: true };
+  }
+
   async saveFundNav(
     userId: string,
     id: string,

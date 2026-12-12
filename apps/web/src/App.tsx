@@ -4996,6 +4996,36 @@ function MyMoneyPage({ token }: { token: string }) {
       );
     }
   };
+  const removeFundHolding = async (fund: any) => {
+    if (
+      !window.confirm(
+        `Remove "${fund.name}" from your tracked mutual funds? This only removes the holding from this app.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/my-money/funds/${fund.id}`, {
+        method: 'DELETE',
+      });
+      if (editingFund?.id === fund.id) {
+        setEditingFund(undefined);
+        setFundAmount('');
+        setFundUnits('');
+        setEditingFundScheme(null);
+      }
+      if (historyFundId === fund.id) setHistoryFundId('');
+      setFundHistory((current) => {
+        const next = { ...current };
+        delete next[fund.id];
+        return next;
+      });
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove fund holding');
+    }
+  };
   const cachedNavSummary = (offlineMode = true) => {
     const prefix = offlineMode ? 'Offline mode - ' : '';
     const cachedFunds = (data?.funds || []).filter(
@@ -5588,6 +5618,13 @@ function MyMoneyPage({ token }: { token: string }) {
                             }}
                           >
                             {f.schemeCode ? 'Update holding' : 'Link scheme'}
+                          </button>
+                          <button
+                            className="text-button"
+                            type="button"
+                            onClick={() => void removeFundHolding(f)}
+                          >
+                            Remove
                           </button>
                           {f.schemeCode && (
                             <button

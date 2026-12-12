@@ -194,6 +194,18 @@ describe('MyMoneyService', () => {
     ).resolves.toEqual({ id: 'fund-1', amount: 125000 });
   });
 
+  it('passes mutual fund removal to the repository', async () => {
+    const repository = {
+      deleteFund: vi.fn(async () => ({ success: true })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.deleteFund('user-a', 'fund-1')).resolves.toEqual({
+      success: true,
+    });
+    expect(repository.deleteFund).toHaveBeenCalledWith('user-a', 'fund-1');
+  });
+
   it('rejects a negative mutual fund invested amount', async () => {
     const repository = { updateFund: vi.fn() };
     const service = new MyMoneyService(repository as never);

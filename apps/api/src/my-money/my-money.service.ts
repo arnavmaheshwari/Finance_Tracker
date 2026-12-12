@@ -278,6 +278,10 @@ export class MyMoneyService {
     });
   }
 
+  deleteFund(userId: string, id: string) {
+    return this.repository.deleteFund(userId, id);
+  }
+
   async searchFundSchemes(query: string): Promise<MfapiScheme[]> {
     const normalized = query.trim();
     if (normalized.length < 2 || normalized.length > 100) {

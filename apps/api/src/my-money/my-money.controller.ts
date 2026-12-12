@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -60,6 +61,14 @@ export class MyMoneyController {
     @Body() body: MutualFundUpdateInput,
   ) {
     return this.service.updateFund(req.user.sub, id, body);
+  }
+
+  @Delete('funds/:id')
+  deleteFund(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+  ) {
+    return this.service.deleteFund(req.user.sub, id);
   }
 
   @Post('deposits')
