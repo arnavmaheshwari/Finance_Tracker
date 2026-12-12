@@ -35,6 +35,7 @@ describe('AuthService.setupAdmin', () => {
     ).rejects.toBeInstanceOf(ConflictException);
     expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      maxWait: 10_000,
     });
     expect(transaction.user.create).not.toHaveBeenCalled();
   });

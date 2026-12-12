@@ -69,7 +69,10 @@ export class AuthService {
             },
           });
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+          maxWait: 10_000,
+        },
       )
       .catch((error: unknown) => {
         if (
