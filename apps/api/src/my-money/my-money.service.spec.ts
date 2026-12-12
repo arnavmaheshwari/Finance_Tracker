@@ -7,10 +7,116 @@ afterEach(() => {
 });
 
 describe('MyMoneyService', () => {
+  it('validates and normalizes savings account edits', async () => {
+    const repository = {
+      updateAccount: vi.fn(async (_userId, _id, account) => account),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateAccount('user-a', 'account-1', {
+        bank: '  ICICI Bank  ',
+        nickname: '  Daily  ',
+        currentBalance: '1250.50',
+        minimumBalance: '500',
+      }),
+    ).resolves.toEqual({
+      bank: 'ICICI Bank',
+      nickname: 'Daily',
+      currentBalance: 1250.5,
+      minimumBalance: 500,
+    });
+    expect(repository.updateAccount).toHaveBeenCalledWith(
+      'user-a',
+      'account-1',
+      {
+        bank: 'ICICI Bank',
+        nickname: 'Daily',
+        currentBalance: 1250.5,
+        minimumBalance: 500,
+      },
+    );
+    await expect(
+      service.updateAccount('user-a', 'account-1', {
+        bank: 'ICICI Bank',
+        currentBalance: -1,
+        minimumBalance: 0,
+      }),
+    ).rejects.toThrow('Current balance must be a non-negative amount');
+  });
+
+  it('deletes a savings account for its owner', async () => {
+    const repository = {
+      deleteAccount: vi.fn(async () => ({ success: true })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.deleteAccount('user-a', 'account-1')).resolves.toEqual(
+      { success: true },
+    );
+    expect(repository.deleteAccount).toHaveBeenCalledWith(
+      'user-a',
+      'account-1',
+    );
+  });
+
+  it('returns a default My Money panel order when no user layout exists', async () => {
+    const repository = {
+      myMoneyLayout: vi.fn(async () => null),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.getMyMoneyLayout('user-a')).resolves.toMatchObject({
+      panelOrder: expect.arrayContaining([
+        'mutual-funds',
+        'transfer-history',
+        'other-assets',
+      ]),
+    });
+    expect(repository.myMoneyLayout).toHaveBeenCalledWith('user-a');
+  });
+
+  it('validates and saves a per-user panel order', async () => {
+    const repository = {
+      saveMyMoneyLayout: vi.fn(async (_userId, panelOrder) => panelOrder),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    const result = await service.saveMyMoneyLayout('user-a', [
+      'mutual-funds',
+      'savings',
+    ]);
+
+    expect(result.panelOrder.slice(0, 2)).toEqual(['mutual-funds', 'savings']);
+    expect(result.panelOrder).toContain('transfer-history');
+    expect(repository.saveMyMoneyLayout).toHaveBeenCalledWith(
+      'user-a',
+      result.panelOrder,
+    );
+    await expect(
+      service.saveMyMoneyLayout('user-a', ['savings', 'savings']),
+    ).rejects.toThrow('Invalid My Money panel order');
+  });
+
+  it('loads the saved panel order for the requested user', async () => {
+    const repository = {
+      myMoneyLayout: vi.fn(async () => ({
+        panelOrder: JSON.stringify(['mutual-funds', 'savings']),
+      })),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    const result = await service.getMyMoneyLayout('user-b');
+
+    expect(result.panelOrder.slice(0, 2)).toEqual(['mutual-funds', 'savings']);
+    expect(repository.myMoneyLayout).toHaveBeenCalledWith('user-b');
+  });
+
   it('returns low-balance alerts for per-bank thresholds', async () => {
     const repository = {
       funds: vi.fn(async () => []),
       deposits: vi.fn(async () => []),
+      otherAssets: vi.fn(async () => []),
       accounts: vi.fn(async () => [
         {
           id: 'savings-1',
@@ -35,6 +141,7 @@ describe('MyMoneyService', () => {
     const repository = {
       funds: vi.fn(async () => []),
       deposits: vi.fn(async () => []),
+      otherAssets: vi.fn(async () => []),
       accounts: vi.fn(async () => [{ currentBalance: 1000 }]),
       trackedSources: vi.fn(async () => [
         { type: 'PREPAID_CARD', currentBalance: 250 },
@@ -55,6 +162,33 @@ describe('MyMoneyService', () => {
     });
   });
 
+  it('includes manually valued other assets in net worth', async () => {
+    const repository = {
+      funds: vi.fn(async () => []),
+      deposits: vi.fn(async () => []),
+      otherAssets: vi.fn(async () => [
+        { id: 'ppf-1', currentValue: '25000.00' },
+        { id: 'epf-1', currentValue: '40000.00' },
+      ]),
+      accounts: vi.fn(async () => [{ currentBalance: 5000 }]),
+      trackedSources: vi.fn(async () => []),
+      transferHistory: vi.fn(async () => []),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(service.overview('user-a')).resolves.toMatchObject({
+      totals: {
+        otherAssets: 65000,
+        allAssets: 70000,
+        netWorth: 70000,
+      },
+      otherAssets: [
+        { id: 'ppf-1', currentValue: '25000.00' },
+        { id: 'epf-1', currentValue: '40000.00' },
+      ],
+    });
+  });
+
   it('exposes cached NAV fields while retaining the existing fund values', async () => {
     const storedFund = {
       id: 'fund-1',
@@ -68,6 +202,7 @@ describe('MyMoneyService', () => {
     const service = new MyMoneyService({
       funds: vi.fn(async () => [storedFund]),
       deposits: vi.fn(async () => []),
+      otherAssets: vi.fn(async () => []),
       accounts: vi.fn(async () => []),
       trackedSources: vi.fn(async () => []),
       transferHistory: vi.fn(async () => []),
@@ -214,6 +349,68 @@ describe('MyMoneyService', () => {
       service.updateFund('user-a', 'fund-1', { amount: -1 }),
     ).rejects.toThrow('Invested amount must be zero or more');
     expect(repository.updateFund).not.toHaveBeenCalled();
+  });
+
+  it('creates a PPF asset with validated manual valuation details', async () => {
+    const repository = {
+      createOtherAsset: vi.fn(async (_userId, data) => data),
+    };
+    const service = new MyMoneyService(repository as never);
+    const input = {
+      type: 'PPF' as const,
+      name: 'My PPF',
+      provider: 'India Post',
+      accountReference: 'ending 1234',
+      investedAmount: 10000,
+      currentValue: 10500,
+      valueAsOf: '2026-12-01',
+      notes: 'Annual statement',
+    };
+
+    await expect(
+      service.createOtherAsset('user-a', input),
+    ).resolves.toMatchObject({
+      type: 'PPF',
+      name: 'My PPF',
+      currentValue: 10500,
+      valueAsOf: new Date('2026-12-01T00:00:00.000Z'),
+    });
+    expect(repository.createOtherAsset).toHaveBeenCalledWith(
+      'user-a',
+      expect.objectContaining({
+        type: 'PPF',
+        investedAmount: 10000,
+        currentValue: 10500,
+      }),
+    );
+  });
+
+  it('rejects invalid custom asset type, negative values, and invalid value dates', async () => {
+    const repository = { createOtherAsset: vi.fn() };
+    const service = new MyMoneyService(repository as never);
+    const base = {
+      type: 'CUSTOM' as const,
+      name: 'Savings bond',
+      currentValue: 100,
+      valueAsOf: '2026-12-01',
+    };
+
+    await expect(
+      service.createOtherAsset('user-a', {
+        ...base,
+        type: 'OTHER' as never,
+      }),
+    ).rejects.toThrow('Choose a valid asset type');
+    await expect(
+      service.createOtherAsset('user-a', { ...base, currentValue: -1 }),
+    ).rejects.toThrow('Current value must be zero or more');
+    await expect(
+      service.createOtherAsset('user-a', {
+        ...base,
+        valueAsOf: '2026-02-31',
+      }),
+    ).rejects.toThrow('Enter a valid value date');
+    expect(repository.createOtherAsset).not.toHaveBeenCalled();
   });
 
   it('rejects units that exceed the database precision', async () => {

@@ -1,0 +1,28 @@
+BEGIN TRY
+
+BEGIN TRAN;
+
+CREATE TABLE [dbo].[MyMoneyLayout] (
+    [id] NVARCHAR(1000) NOT NULL,
+    [userId] NVARCHAR(1000) NOT NULL,
+    [panelOrder] NVARCHAR(2000) NOT NULL,
+    [createdAt] DATETIME2 NOT NULL CONSTRAINT [MyMoneyLayout_createdAt_df] DEFAULT CURRENT_TIMESTAMP,
+    [updatedAt] DATETIME2 NOT NULL,
+    CONSTRAINT [MyMoneyLayout_pkey] PRIMARY KEY CLUSTERED ([id])
+);
+
+CREATE UNIQUE NONCLUSTERED INDEX [MyMoneyLayout_userId_key]
+ON [dbo].[MyMoneyLayout]([userId]);
+
+COMMIT TRAN;
+
+END TRY
+BEGIN CATCH
+
+IF @@TRANCOUNT > 0
+BEGIN
+    ROLLBACK TRAN;
+END;
+THROW
+
+END CATCH

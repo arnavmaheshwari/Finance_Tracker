@@ -104,17 +104,81 @@ export interface MutualFundUpdateInput {
   schemeName?: string | null;
 }
 
+export const OTHER_ASSET_TYPES = ['EPF', 'PPF', 'VPF', 'CUSTOM'] as const;
+export type OtherAssetType = (typeof OTHER_ASSET_TYPES)[number];
+
+export const MY_MONEY_PANEL_ORDER = [
+  'savings',
+  'cash',
+  'pluxee',
+  'credit-cards',
+  'other-balances',
+  'fixed-deposits',
+  'closed-fixed-deposits',
+  'other-assets',
+  'mutual-funds',
+  'transfer-history',
+] as const;
+
+export interface OtherAssetInput {
+  type: OtherAssetType;
+  name: string;
+  provider?: string | null;
+  accountReference?: string | null;
+  investedAmount?: number | null;
+  currentValue: number;
+  valueAsOf: string;
+  notes?: string | null;
+}
+
 @Injectable()
 export class MyMoneyService {
   private readonly logger = new Logger(MyMoneyService.name);
 
   constructor(private readonly repository: MyMoneyRepository) {}
 
+  async getMyMoneyLayout(userId: string) {
+    const saved = await this.repository.myMoneyLayout(userId);
+    if (!saved) return { panelOrder: [...MY_MONEY_PANEL_ORDER] };
+    return {
+      panelOrder: this.normalizePanelOrder(JSON.parse(saved.panelOrder)),
+    };
+  }
+
+  async saveMyMoneyLayout(userId: string, panelOrder: unknown) {
+    const normalized = this.normalizePanelOrder(panelOrder);
+    await this.repository.saveMyMoneyLayout(userId, normalized);
+    return { panelOrder: normalized };
+  }
+
+  private normalizePanelOrder(value: unknown) {
+    if (!Array.isArray(value) || value.length > MY_MONEY_PANEL_ORDER.length) {
+      throw new BadRequestException('Invalid My Money panel order');
+    }
+    const allowed = new Set<string>(MY_MONEY_PANEL_ORDER);
+    const order: string[] = [];
+    for (const panel of value) {
+      if (
+        typeof panel !== 'string' ||
+        !allowed.has(panel) ||
+        order.includes(panel)
+      ) {
+        throw new BadRequestException('Invalid My Money panel order');
+      }
+      order.push(panel);
+    }
+    for (const panel of MY_MONEY_PANEL_ORDER) {
+      if (!order.includes(panel)) order.push(panel);
+    }
+    return order;
+  }
+
   async overview(userId: string) {
-    const [funds, deposits, accounts, paymentSources, transfers] =
+    const [funds, deposits, otherAssets, accounts, paymentSources, transfers] =
       await Promise.all([
         this.repository.funds(userId),
         this.repository.deposits(userId),
+        this.repository.otherAssets(userId),
         this.repository.accounts(userId),
         this.repository.trackedSources(userId),
         this.repository.transferHistory(userId),
@@ -123,6 +187,10 @@ export class MyMoneyService {
     const depositTotal = deposits
       .filter((deposit) => !deposit.closed)
       .reduce((sum, deposit) => sum + Number(deposit.principal), 0);
+    const otherAssetTotal = otherAssets.reduce(
+      (sum, asset) => sum + Number(asset.currentValue),
+      0,
+    );
     const savingsTotal = accounts.reduce(
       (sum, account) => sum + Number(account.currentBalance),
       0,
@@ -142,7 +210,11 @@ export class MyMoneyService {
         0,
       );
     const allAssets =
-      fundTotal + depositTotal + savingsTotal + paymentSourceAssets;
+      fundTotal +
+      depositTotal +
+      otherAssetTotal +
+      savingsTotal +
+      paymentSourceAssets;
     const lowBalanceAlerts = accounts
       .filter(
         (account) =>
@@ -160,6 +232,7 @@ export class MyMoneyService {
       totals: {
         mutualFunds: fundTotal,
         fixedDeposits: depositTotal,
+        otherAssets: otherAssetTotal,
         savings: savingsTotal,
         paymentSourceAssets,
         creditCardDebt,
@@ -173,6 +246,7 @@ export class MyMoneyService {
         lastNavSyncedAt: fund.navSyncedAt,
       })),
       deposits,
+      otherAssets,
       accounts,
       paymentSources,
       transfers,
@@ -437,6 +511,94 @@ export class MyMoneyService {
     });
   }
 
+  async createOtherAsset(userId: string, input: OtherAssetInput) {
+    const asset = this.normalizeOtherAsset(input);
+    return this.repository.createOtherAsset(userId, asset);
+  }
+
+  async updateOtherAsset(userId: string, id: string, input: OtherAssetInput) {
+    const asset = this.normalizeOtherAsset(input);
+    return this.repository.updateOtherAsset(userId, id, asset);
+  }
+
+  deleteOtherAsset(userId: string, id: string) {
+    return this.repository.deleteOtherAsset(userId, id);
+  }
+
+  private normalizeOtherAsset(input: OtherAssetInput) {
+    if (
+      !input ||
+      typeof input.type !== 'string' ||
+      !OTHER_ASSET_TYPES.includes(input.type as OtherAssetType)
+    ) {
+      throw new BadRequestException('Choose a valid asset type');
+    }
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!name || name.length > 100) {
+      throw new BadRequestException(
+        'Asset name must contain 1 to 100 characters',
+      );
+    }
+    const provider =
+      typeof input.provider === 'string' ? input.provider.trim() || null : null;
+    const accountReference =
+      typeof input.accountReference === 'string'
+        ? input.accountReference.trim() || null
+        : null;
+    const notes =
+      typeof input.notes === 'string' ? input.notes.trim() || null : null;
+    if (provider && provider.length > 100) {
+      throw new BadRequestException('Provider must be 100 characters or fewer');
+    }
+    if (accountReference && accountReference.length > 100) {
+      throw new BadRequestException(
+        'Account reference must be 100 characters or fewer',
+      );
+    }
+    if (notes && notes.length > 1000) {
+      throw new BadRequestException('Notes must be 1000 characters or fewer');
+    }
+    if (
+      input.investedAmount != null &&
+      (!Number.isFinite(input.investedAmount) || input.investedAmount < 0)
+    ) {
+      throw new BadRequestException(
+        'Contributions/invested amount must be zero or more',
+      );
+    }
+    if (!Number.isFinite(input.currentValue) || input.currentValue < 0) {
+      throw new BadRequestException('Current value must be zero or more');
+    }
+    const dateMatch =
+      typeof input.valueAsOf === 'string'
+        ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.valueAsOf)
+        : null;
+    const year = dateMatch ? Number(dateMatch[1]) : 0;
+    const month = dateMatch ? Number(dateMatch[2]) : 0;
+    const day = dateMatch ? Number(dateMatch[3]) : 0;
+    const valueAsOf = dateMatch
+      ? new Date(Date.UTC(year, month - 1, day))
+      : new Date(Number.NaN);
+    if (
+      !dateMatch ||
+      valueAsOf.getUTCFullYear() !== year ||
+      valueAsOf.getUTCMonth() !== month - 1 ||
+      valueAsOf.getUTCDate() !== day
+    ) {
+      throw new BadRequestException('Enter a valid value date');
+    }
+    return {
+      type: input.type as OtherAssetType,
+      name,
+      provider,
+      accountReference,
+      investedAmount: input.investedAmount ?? null,
+      currentValue: input.currentValue,
+      valueAsOf,
+      notes,
+    };
+  }
+
   async updateDeposit(
     userId: string,
     id: string,
@@ -508,12 +670,69 @@ export class MyMoneyService {
   }
 
   async createAccount(userId: string, input: Record<string, unknown>) {
-    return this.repository.createAccount(userId, {
-      bank: String(input.bank || '').trim(),
-      nickname: input.nickname ? String(input.nickname) : null,
-      currentBalance: Number(input.currentBalance),
-      minimumBalance: Number(input.minimumBalance),
-    });
+    return this.repository.createAccount(
+      userId,
+      this.normalizeAccountInput(input),
+    );
+  }
+
+  async updateAccount(
+    userId: string,
+    id: string,
+    input: Record<string, unknown>,
+  ) {
+    return this.repository.updateAccount(
+      userId,
+      id,
+      this.normalizeAccountInput(input),
+    );
+  }
+
+  async deleteAccount(userId: string, id: string) {
+    return this.repository.deleteAccount(userId, id);
+  }
+
+  private normalizeAccountInput(input: Record<string, unknown>) {
+    const bank = typeof input.bank === 'string' ? input.bank.trim() : '';
+    const currentBalance =
+      typeof input.currentBalance === 'number' ||
+      typeof input.currentBalance === 'string'
+        ? Number(input.currentBalance)
+        : Number.NaN;
+    const minimumBalance =
+      typeof input.minimumBalance === 'number' ||
+      typeof input.minimumBalance === 'string'
+        ? Number(input.minimumBalance)
+        : Number.NaN;
+
+    if (!bank) throw new BadRequestException('Bank name is required');
+    if (!Number.isFinite(currentBalance) || currentBalance < 0) {
+      throw new BadRequestException(
+        'Current balance must be a non-negative amount',
+      );
+    }
+    if (!Number.isFinite(minimumBalance) || minimumBalance < 0) {
+      throw new BadRequestException(
+        'Minimum balance must be a non-negative amount',
+      );
+    }
+    if (
+      input.nickname !== undefined &&
+      input.nickname !== null &&
+      typeof input.nickname !== 'string'
+    ) {
+      throw new BadRequestException('Nickname must be text');
+    }
+
+    return {
+      bank,
+      nickname:
+        typeof input.nickname === 'string'
+          ? input.nickname.trim() || null
+          : null,
+      currentBalance,
+      minimumBalance,
+    };
   }
 
   async transfer(

@@ -6,6 +6,18 @@ import { PrismaService } from '../prisma/prisma.service';
 export class MyMoneyRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  async myMoneyLayout(userId: string) {
+    return this.prisma.myMoneyLayout.findUnique({ where: { userId } });
+  }
+
+  saveMyMoneyLayout(userId: string, panelOrder: string[]) {
+    return this.prisma.myMoneyLayout.upsert({
+      where: { userId },
+      create: { userId, panelOrder: JSON.stringify(panelOrder) },
+      update: { panelOrder: JSON.stringify(panelOrder) },
+    });
+  }
+
   funds(userId: string) {
     return this.prisma.mutualFund.findMany({
       where: { userId, deletedAt: null },
@@ -23,6 +35,48 @@ export class MyMoneyRepository {
         },
       },
     });
+  }
+
+  otherAssets(userId: string) {
+    return this.prisma.otherAsset.findMany({
+      where: { userId, deletedAt: null },
+      orderBy: [{ type: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  createOtherAsset(
+    userId: string,
+    data: Omit<Prisma.OtherAssetUncheckedCreateInput, 'userId'>,
+  ) {
+    return this.prisma.otherAsset.create({ data: { ...data, userId } });
+  }
+
+  async updateOtherAsset(
+    userId: string,
+    id: string,
+    data: Prisma.OtherAssetUpdateManyMutationInput,
+  ) {
+    const updated = await this.prisma.otherAsset.updateMany({
+      where: { id, userId, deletedAt: null },
+      data,
+    });
+    if (updated.count === 0)
+      throw new BadRequestException('Other asset not found');
+    const asset = await this.prisma.otherAsset.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+    if (!asset) throw new BadRequestException('Other asset not found');
+    return asset;
+  }
+
+  async deleteOtherAsset(userId: string, id: string) {
+    const deleted = await this.prisma.otherAsset.updateMany({
+      where: { id, userId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (deleted.count === 0)
+      throw new BadRequestException('Other asset not found');
+    return { success: true };
   }
 
   accounts(userId: string) {
@@ -292,6 +346,34 @@ export class MyMoneyRepository {
     return this.prisma.savingsAccount.create({
       data: { ...(data as Prisma.SavingsAccountUncheckedCreateInput), userId },
     });
+  }
+
+  async updateAccount(
+    userId: string,
+    id: string,
+    data: Prisma.SavingsAccountUpdateManyMutationInput,
+  ) {
+    const updated = await this.prisma.savingsAccount.updateMany({
+      where: { id, userId, deletedAt: null },
+      data,
+    });
+    if (updated.count === 0)
+      throw new BadRequestException('Savings account not found');
+    const account = await this.prisma.savingsAccount.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+    if (!account) throw new BadRequestException('Savings account not found');
+    return account;
+  }
+
+  async deleteAccount(userId: string, id: string) {
+    const deleted = await this.prisma.savingsAccount.updateMany({
+      where: { id, userId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (deleted.count === 0)
+      throw new BadRequestException('Savings account not found');
+    return { success: true };
   }
 
   transferHistory(userId: string) {

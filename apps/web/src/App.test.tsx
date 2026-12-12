@@ -10,6 +10,7 @@ import {
   matchBankAccount,
   matchPaymentSource,
   mutualFundCurrentValue,
+  reorderMyMoneyPanelOrder,
   sourceLabel,
   transactionSpendingTotals,
 } from './App';
@@ -66,6 +67,19 @@ describe('App', () => {
         currentBalance: 250,
       }),
     ).toContain('Everyday (Cash)');
+  });
+
+  it('reorders My Money panels without losing panels', () => {
+    const order = ['savings', 'mutual-funds', 'transfer-history'];
+
+    expect(reorderMyMoneyPanelOrder(order, 'mutual-funds', 'savings')).toEqual([
+      'mutual-funds',
+      'savings',
+      'transfer-history',
+    ]);
+    expect(reorderMyMoneyPanelOrder(order, 'missing-panel', 'savings')).toBe(
+      order,
+    );
   });
 
   it('matches a named bank account and payment method from the AI description', () => {

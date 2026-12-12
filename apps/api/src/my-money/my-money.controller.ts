@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -15,6 +16,7 @@ import {
   FixedDepositUpdateInput,
   MutualFundUpdateInput,
   MyMoneyService,
+  OtherAssetInput,
 } from './my-money.service';
 
 @Controller('api/my-money')
@@ -25,6 +27,19 @@ export class MyMoneyController {
   @Get()
   overview(@Req() req: { user: { sub: string } }) {
     return this.service.overview(req.user.sub);
+  }
+
+  @Get('layout')
+  getMyMoneyLayout(@Req() req: { user: { sub: string } }) {
+    return this.service.getMyMoneyLayout(req.user.sub);
+  }
+
+  @Put('layout')
+  saveMyMoneyLayout(
+    @Req() req: { user: { sub: string } },
+    @Body() body: { panelOrder: unknown },
+  ) {
+    return this.service.saveMyMoneyLayout(req.user.sub, body.panelOrder);
   }
 
   @Post('funds')
@@ -64,10 +79,7 @@ export class MyMoneyController {
   }
 
   @Delete('funds/:id')
-  deleteFund(
-    @Req() req: { user: { sub: string } },
-    @Param('id') id: string,
-  ) {
+  deleteFund(@Req() req: { user: { sub: string } }, @Param('id') id: string) {
     return this.service.deleteFund(req.user.sub, id);
   }
 
@@ -97,12 +109,54 @@ export class MyMoneyController {
     return this.service.closeDeposit(req.user.sub, id, body);
   }
 
+  @Post('other-assets')
+  createOtherAsset(
+    @Req() req: { user: { sub: string } },
+    @Body() body: OtherAssetInput,
+  ) {
+    return this.service.createOtherAsset(req.user.sub, body);
+  }
+
+  @Patch('other-assets/:id')
+  updateOtherAsset(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: OtherAssetInput,
+  ) {
+    return this.service.updateOtherAsset(req.user.sub, id, body);
+  }
+
+  @Delete('other-assets/:id')
+  deleteOtherAsset(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+  ) {
+    return this.service.deleteOtherAsset(req.user.sub, id);
+  }
+
   @Post('accounts')
   createAccount(
     @Req() req: { user: { sub: string } },
     @Body() body: Record<string, unknown>,
   ) {
     return this.service.createAccount(req.user.sub, body);
+  }
+
+  @Patch('accounts/:id')
+  updateAccount(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.service.updateAccount(req.user.sub, id, body);
+  }
+
+  @Delete('accounts/:id')
+  deleteAccount(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+  ) {
+    return this.service.deleteAccount(req.user.sub, id);
   }
 
   @Post('transfers')

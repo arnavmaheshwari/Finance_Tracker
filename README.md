@@ -15,8 +15,11 @@ database. Optional AI features use a locally running Ollama model.
 - **Transactions:** record debit and credit activity, categorize and filter
   entries, review monthly category totals, and export CSV.
 - **Accounts and assets:** track savings balances and minimums, cash, Pluxee,
-  credit-card limits, fixed deposits, and mutual-fund holdings with manually
-  synced MFapi.in NAV valuations.
+  credit-card limits, fixed deposits, mutual-fund holdings with manually
+  synced MFapi.in NAV valuations, and manually valued EPF, PPF, VPF, or custom
+  assets. Edit or remove savings accounts while retaining their historical
+  transactions and transfers. Rearrange My Money panels with drag handles or
+  arrow controls; panel order is saved per user.
 - **Transfers:** move money between tracked bank accounts and record a
   description without treating the transfer as a new expense. Review transfer
   history, edit bank-to-bank transfers, or cancel them with balance adjustments.
@@ -119,7 +122,8 @@ Back up an existing database before applying schema updates. Never use
 reminder-alert/history and token-revocation support, plus the missing MFapi
 scheme metadata and NAV-history table without deleting existing records.
 Existing mutual-fund units and cached NAV fields are retained; they do not need
-to be re-entered.
+to be re-entered. They also add EPF/PPF/VPF/custom asset records and a per-user
+My Money panel-layout table.
 
 ### 4. Start the app
 
@@ -158,6 +162,11 @@ password.
   holding's NAV history on this page to fetch and cache its trend. Offline or
   failed syncs keep the last saved NAV visible. NAV data may be delayed or
   inaccurate; verify valuations in MyWealth.
+  Add EPF, PPF, VPF, or custom assets with an optional provider/reference,
+  contributions or invested amount, current value, and valuation date. These
+  values are entered manually and current value contributes to Net assets.
+  Never store account passwords, PINs, or full identity numbers in asset
+  references or notes.
 - **Monthly Plan:** enter salary estimates and add the categories you want to
   plan. A month with no saved plan reuses the most recent earlier plan without
   automatically saving or changing it; edits take effect only when you save.

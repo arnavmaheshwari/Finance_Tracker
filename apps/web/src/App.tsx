@@ -39,6 +39,34 @@ type BankAccount = {
   bank: string;
   nickname?: string | null;
   currentBalance: number | string;
+  minimumBalance?: number | string;
+};
+
+export const DEFAULT_MY_MONEY_PANEL_ORDER = [
+  'savings',
+  'cash',
+  'pluxee',
+  'credit-cards',
+  'other-balances',
+  'fixed-deposits',
+  'closed-fixed-deposits',
+  'other-assets',
+  'mutual-funds',
+  'transfer-history',
+];
+
+export const reorderMyMoneyPanelOrder = (
+  panelOrder: string[],
+  draggedPanel: string,
+  targetPanel: string,
+) => {
+  const from = panelOrder.indexOf(draggedPanel);
+  const to = panelOrder.indexOf(targetPanel);
+  if (from < 0 || to < 0 || from === to) return panelOrder;
+  const next = [...panelOrder];
+  next.splice(from, 1);
+  next.splice(to, 0, draggedPanel);
+  return next;
 };
 
 export const dashboardLiquidBalanceBreakdown = (data: {
@@ -801,7 +829,9 @@ export function App() {
             )}
             {route === 'transactions' && <TransactionsPage token={token} />}
             {route === 'reminders' && <RemindersPage token={token} />}
-            {route === 'money' && <MyMoneyPage token={token} />}
+            {route === 'money' && (
+              <MyMoneyPage token={token} userId={user?.id || ''} />
+            )}
             {route === 'plan' && <MonthlyPlanPage token={token} />}
             {route === 'settings' && <SettingsPage token={token} user={user} />}
           </div>
@@ -4845,13 +4875,18 @@ function FundSchemePicker({
   );
 }
 
-function MyMoneyPage({ token }: { token: string }) {
+function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
   const [data, setData] = useState<any>();
   const [error, setError] = useState('');
+  const [panelOrder, setPanelOrder] = useState(DEFAULT_MY_MONEY_PANEL_ORDER);
+  const [panelOrderLoaded, setPanelOrderLoaded] = useState(false);
+  const [savingPanelOrder, setSavingPanelOrder] = useState(false);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState('account');
   const [form, setForm] = useState<Record<string, string>>({});
+  const [editingAccount, setEditingAccount] = useState<any>();
   const [editingFund, setEditingFund] = useState<any>();
+  const [editingOtherAsset, setEditingOtherAsset] = useState<any>();
   const [fundAmount, setFundAmount] = useState('');
   const [fundUnits, setFundUnits] = useState('');
   const [editingFundScheme, setEditingFundScheme] =
@@ -4883,6 +4918,118 @@ function MyMoneyPage({ token }: { token: string }) {
   useEffect(() => {
     void refresh();
   }, [token]);
+  useEffect(() => {
+    let active = true;
+    setPanelOrderLoaded(false);
+    api<{ panelOrder: string[] }>(token, '/api/my-money/layout')
+      .then(({ panelOrder: savedOrder }) => {
+        if (active) setPanelOrder(savedOrder);
+      })
+      .catch((e) => {
+        if (active) {
+          setError(
+            e instanceof Error
+              ? `Could not load your saved My Money layout: ${e.message}`
+              : 'Could not load your saved My Money layout',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPanelOrderLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, userId]);
+  const savePanelOrder = async (draggedPanel: string, targetPanel: string) => {
+    if (!panelOrderLoaded || savingPanelOrder) return;
+    const nextOrder = reorderMyMoneyPanelOrder(
+      panelOrder,
+      draggedPanel,
+      targetPanel,
+    );
+    if (nextOrder === panelOrder) return;
+    setPanelOrder(nextOrder);
+    setSavingPanelOrder(true);
+    setError('');
+    try {
+      const saved = await api<{ panelOrder: string[] }>(
+        token,
+        '/api/my-money/layout',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ panelOrder: nextOrder }),
+        },
+      );
+      setPanelOrder(saved.panelOrder);
+    } catch (e) {
+      setPanelOrder(panelOrder);
+      setError(
+        e instanceof Error
+          ? `Could not save your My Money layout: ${e.message}`
+          : 'Could not save your My Money layout',
+      );
+    } finally {
+      setSavingPanelOrder(false);
+    }
+  };
+  const panelOrderProps = (panelId: string) => ({
+    style: { order: Math.max(0, panelOrder.indexOf(panelId)) },
+    onDragOver: (event: React.DragEvent<HTMLElement>) => {
+      if (panelOrderLoaded && !savingPanelOrder) event.preventDefault();
+    },
+    onDrop: (event: React.DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      const draggedPanel = event.dataTransfer.getData('text/plain');
+      if (draggedPanel) void savePanelOrder(draggedPanel, panelId);
+    },
+  });
+  const panelControls = (panelId: string, title: string) => {
+    const index = panelOrder.indexOf(panelId);
+    const canMove = panelOrderLoaded && !savingPanelOrder;
+    return (
+      <div className="my-money-panel-controls">
+        <button
+          className="panel-drag-handle"
+          type="button"
+          draggable={canMove}
+          disabled={!canMove}
+          aria-label={`Drag ${title} to rearrange`}
+          title="Drag to rearrange"
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = 'move';
+            event.dataTransfer.setData('text/plain', panelId);
+          }}
+        >
+          ⠿
+        </button>
+        <button
+          className="panel-order-button"
+          type="button"
+          disabled={!canMove || index <= 0}
+          aria-label={`Move ${title} earlier`}
+          onClick={() => void savePanelOrder(panelId, panelOrder[index - 1])}
+        >
+          ↑
+        </button>
+        <button
+          className="panel-order-button"
+          type="button"
+          disabled={!canMove || index < 0 || index >= panelOrder.length - 1}
+          aria-label={`Move ${title} later`}
+          onClick={() => void savePanelOrder(panelId, panelOrder[index + 1])}
+        >
+          ↓
+        </button>
+      </div>
+    );
+  };
+  const panelHeading = (panelId: string, title: string) => (
+    <div className="my-money-panel-heading">
+      <h2>{title}</h2>
+      {panelControls(panelId, title)}
+    </div>
+  );
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const endpoint =
@@ -4890,7 +5037,9 @@ function MyMoneyPage({ token }: { token: string }) {
         ? '/funds'
         : kind === 'deposit'
           ? '/deposits'
-          : '/accounts';
+          : kind === 'otherAsset'
+            ? `/other-assets${editingOtherAsset ? `/${editingOtherAsset.id}` : ''}`
+            : `/accounts${editingAccount ? `/${editingAccount.id}` : ''}`;
     const body =
       kind === 'fund'
         ? {
@@ -4900,24 +5049,88 @@ function MyMoneyPage({ token }: { token: string }) {
             schemeCode: form.schemeCode ? Number(form.schemeCode) : null,
             schemeName: form.schemeName || null,
           }
-        : {
-            ...form,
-            principal: Number(form.principal),
-            interestRate: Number(form.interestRate),
-            maturityAmount: Number(form.maturityAmount),
-            currentBalance: Number(form.currentBalance),
-            minimumBalance: Number(form.minimumBalance),
-          };
+        : kind === 'otherAsset'
+          ? {
+              type: form.assetType,
+              name: form.name,
+              provider: form.provider || null,
+              accountReference: form.accountReference || null,
+              investedAmount: form.investedAmount
+                ? Number(form.investedAmount)
+                : null,
+              currentValue: Number(form.currentValue),
+              valueAsOf: form.valueAsOf,
+              notes: form.notes || null,
+            }
+          : kind === 'account'
+            ? {
+                bank: form.bank,
+                nickname: form.nickname || null,
+                currentBalance: Number(form.currentBalance),
+                minimumBalance: Number(form.minimumBalance),
+              }
+            : {
+                ...form,
+                principal: Number(form.principal),
+                interestRate: Number(form.interestRate),
+                maturityAmount: Number(form.maturityAmount),
+                currentBalance: Number(form.currentBalance),
+                minimumBalance: Number(form.minimumBalance),
+              };
     try {
       await api(token, `/api/my-money${endpoint}`, {
-        method: 'POST',
+        method: editingAccount || editingOtherAsset ? 'PATCH' : 'POST',
         body: JSON.stringify(body),
       });
       setOpen(false);
       setForm({});
-      refresh();
+      setEditingAccount(undefined);
+      setEditingOtherAsset(undefined);
+      setError('');
+      await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not add asset');
+      setError(e instanceof Error ? e.message : 'Could not save asset');
+    }
+  };
+  const deleteAccount = async (account: BankAccount) => {
+    const accountName = account.nickname || account.bank;
+    if (
+      !window.confirm(
+        `Remove "${accountName}" from active savings accounts? Existing transactions and transfer history will be kept.`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/my-money/accounts/${account.id}`, {
+        method: 'DELETE',
+      });
+      if (editingAccount?.id === account.id) {
+        setEditingAccount(undefined);
+        setOpen(false);
+      }
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not remove savings account',
+      );
+    }
+  };
+  const deleteOtherAsset = async (asset: any) => {
+    if (
+      !window.confirm(`Remove ${asset.name}? This will hide it from My Money.`)
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/my-money/other-assets/${asset.id}`, {
+        method: 'DELETE',
+      });
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not remove asset');
     }
   };
   const submitTransfer = async (e: React.FormEvent) => {
@@ -5023,7 +5236,9 @@ function MyMoneyPage({ token }: { token: string }) {
       setError('');
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove fund holding');
+      setError(
+        e instanceof Error ? e.message : 'Could not remove fund holding',
+      );
     }
   };
   const cachedNavSummary = (offlineMode = true) => {
@@ -5205,6 +5420,7 @@ function MyMoneyPage({ token }: { token: string }) {
     (source) => !['CASH', 'PREPAID_CARD', 'CREDIT_CARD'].includes(source.type),
   );
   const funds: any[] = data?.funds || [];
+  const otherAssets: any[] = data?.otherAssets || [];
   const investedFundTotal = funds.reduce(
     (total, fund) => total + Number(fund.amount || 0),
     0,
@@ -5285,7 +5501,13 @@ function MyMoneyPage({ token }: { token: string }) {
             <button
               className="primary-button"
               type="button"
-              onClick={() => setOpen(true)}
+              onClick={() => {
+                setEditingAccount(undefined);
+                setEditingOtherAsset(undefined);
+                setKind('account');
+                setForm({});
+                setOpen(true);
+              }}
             >
               ＋ <span>Add asset</span>
             </button>
@@ -5343,6 +5565,11 @@ function MyMoneyPage({ token }: { token: string }) {
               tone="blue"
             />
             <Stat
+              label="Other assets"
+              value={currency(data.totals.otherAssets || 0)}
+              tone="violet"
+            />
+            <Stat
               label="Savings accounts"
               value={currency(data.totals.savings)}
               tone="green"
@@ -5368,9 +5595,17 @@ function MyMoneyPage({ token }: { token: string }) {
               tone="green"
             />
           </div>
+          <p className="my-money-layout-hint" role="status">
+            Drag the ⠿ handle to rearrange panels, or use the arrow controls.
+            Your layout is saved to your account
+            {savingPanelOrder ? '…' : '.'}
+          </p>
           <div className="asset-grid">
-            <section className="panel">
-              <h2>Savings accounts</h2>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('savings')}
+            >
+              {panelHeading('savings', 'Savings accounts')}
               {data.accounts.length ? (
                 data.accounts.map((a: any) => {
                   const balance = Number(a.currentBalance);
@@ -5390,7 +5625,35 @@ function MyMoneyPage({ token }: { token: string }) {
                           </small>
                         )}
                       </div>
-                      <b>{currency(balance)}</b>
+                      <div className="asset-row-actions">
+                        <b>{currency(balance)}</b>
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() => {
+                            setEditingAccount(a);
+                            setEditingOtherAsset(undefined);
+                            setKind('account');
+                            setForm({
+                              bank: a.bank,
+                              nickname: a.nickname || '',
+                              currentBalance: String(a.currentBalance),
+                              minimumBalance: String(a.minimumBalance),
+                            });
+                            setError('');
+                            setOpen(true);
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="secondary-button danger-button"
+                          type="button"
+                          onClick={() => void deleteAccount(a)}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -5401,26 +5664,41 @@ function MyMoneyPage({ token }: { token: string }) {
                 />
               )}
             </section>
-            <section className="panel">
-              <h2>Cash</h2>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('cash')}
+            >
+              {panelHeading('cash', 'Cash')}
               {paymentSourceRows(cashSources)}
             </section>
-            <section className="panel">
-              <h2>Pluxee</h2>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('pluxee')}
+            >
+              {panelHeading('pluxee', 'Pluxee')}
               {paymentSourceRows(pluxeeSources)}
             </section>
-            <section className="panel">
-              <h2>Credit cards</h2>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('credit-cards')}
+            >
+              {panelHeading('credit-cards', 'Credit cards')}
               {paymentSourceRows(creditCardSources)}
             </section>
             {otherSources.length > 0 && (
-              <section className="panel">
-                <h2>Other tracked balances</h2>
+              <section
+                className="panel my-money-panel"
+                {...panelOrderProps('other-balances')}
+              >
+                {panelHeading('other-balances', 'Other tracked balances')}
                 {paymentSourceRows(otherSources)}
               </section>
             )}
-            <section className="panel">
-              <h2>Fixed deposits</h2>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('fixed-deposits')}
+            >
+              {panelHeading('fixed-deposits', 'Fixed deposits')}
               {data.deposits.some((d: any) => !d.closed) ? (
                 data.deposits
                   .filter((d: any) => !d.closed)
@@ -5482,8 +5760,11 @@ function MyMoneyPage({ token }: { token: string }) {
               )}
             </section>
             {data.deposits.some((d: any) => d.closed) && (
-              <section className="panel">
-                <h2>Closed fixed deposits</h2>
+              <section
+                className="panel my-money-panel"
+                {...panelOrderProps('closed-fixed-deposits')}
+              >
+                {panelHeading('closed-fixed-deposits', 'Closed fixed deposits')}
                 {data.deposits
                   .filter((d: any) => d.closed)
                   .map((d: any) => (
@@ -5503,32 +5784,118 @@ function MyMoneyPage({ token }: { token: string }) {
                   ))}
               </section>
             )}
-            <section className="panel">
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('other-assets')}
+            >
+              <div className="fund-panel-header">
+                <div>
+                  <h2>Other assets</h2>
+                  <p>
+                    EPF, PPF, VPF, and custom assets. Values are updated
+                    manually.
+                  </p>
+                </div>
+                {panelControls('other-assets', 'Other assets')}
+              </div>
+              {otherAssets.length ? (
+                otherAssets.map((asset) => (
+                  <div className="asset-row" key={asset.id}>
+                    <div className="fund-row-details">
+                      <strong>{asset.name}</strong>
+                      <p>
+                        {asset.type === 'CUSTOM' ? 'Custom asset' : asset.type}
+                        {asset.provider ? ` · ${asset.provider}` : ''}
+                        {asset.accountReference
+                          ? ` · Ref ${asset.accountReference}`
+                          : ''}
+                      </p>
+                      <p>
+                        Value as of {formatDateInIst(asset.valueAsOf)}
+                        {asset.investedAmount != null
+                          ? ` · Contributions / invested ${currency(asset.investedAmount)}`
+                          : ''}
+                      </p>
+                      {asset.notes && <small>{asset.notes}</small>}
+                    </div>
+                    <div className="asset-row-actions">
+                      <b>{currency(asset.currentValue)}</b>
+                      <div className="inline-actions">
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() => {
+                            setEditingOtherAsset(asset);
+                            setKind('otherAsset');
+                            setForm({
+                              assetType: asset.type,
+                              name: asset.name,
+                              provider: asset.provider || '',
+                              accountReference: asset.accountReference || '',
+                              investedAmount:
+                                asset.investedAmount == null
+                                  ? ''
+                                  : String(asset.investedAmount),
+                              currentValue: String(asset.currentValue),
+                              valueAsOf: dateKey(asset.valueAsOf),
+                              notes: asset.notes || '',
+                            });
+                            setOpen(true);
+                            setError('');
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="secondary-button danger-button"
+                          type="button"
+                          onClick={() => void deleteOtherAsset(asset)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <EmptyState
+                  title="No other assets"
+                  detail="Add an EPF, PPF, VPF, or custom asset to include its current value in your net assets."
+                />
+              )}
+            </section>
+            <section
+              className="panel my-money-panel my-money-panel-wide"
+              {...panelOrderProps('mutual-funds')}
+            >
               <div className="fund-panel-header">
                 <div>
                   <h2>Mutual funds</h2>
                   <p>Sync NAVs only when you choose to.</p>
                 </div>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  disabled={syncingFundNav || funds.length === 0}
-                  aria-pressed={showCurrentFundValue}
-                  onClick={() => {
-                    if (showCurrentFundValue) {
-                      setShowCurrentFundValue(false);
-                    } else {
-                      setShowCurrentFundValue(true);
-                      void syncFundNav();
-                    }
-                  }}
-                >
-                  {syncingFundNav
-                    ? 'Syncing NAVs…'
-                    : showCurrentFundValue
-                      ? 'Show invested amount'
-                      : 'Sync latest NAVs & show current value'}
-                </button>
+                <div className="fund-panel-actions">
+                  {panelControls('mutual-funds', 'Mutual funds')}
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={syncingFundNav || funds.length === 0}
+                    aria-pressed={showCurrentFundValue}
+                    onClick={() => {
+                      if (showCurrentFundValue) {
+                        setShowCurrentFundValue(false);
+                      } else {
+                        setShowCurrentFundValue(true);
+                        void syncFundNav();
+                      }
+                    }}
+                  >
+                    {syncingFundNav
+                      ? 'Syncing NAVs…'
+                      : showCurrentFundValue
+                        ? 'Show invested amount'
+                        : 'Sync latest NAVs & show current value'}
+                  </button>
+                </div>
               </div>
               {fundNavNotice && (
                 <p className="fund-nav-notice" role="status">
@@ -5774,92 +6141,98 @@ function MyMoneyPage({ token }: { token: string }) {
                 />
               )}
             </section>
-          </div>
-          <section className="panel transfer-history">
-            <div className="transfer-history-header">
-              <div>
-                <h2>Transfer history</h2>
-                <p>
-                  Bank transfers and card repayments, including cancellations.
-                </p>
+            <section
+              className="panel transfer-history my-money-panel my-money-panel-wide"
+              {...panelOrderProps('transfer-history')}
+            >
+              <div className="transfer-history-header">
+                <div>
+                  <h2>Transfer history</h2>
+                  <p>
+                    Bank transfers and card repayments, including cancellations.
+                  </p>
+                </div>
+                {panelControls('transfer-history', 'Transfer history')}
               </div>
-            </div>
-            {data.transfers.length ? (
-              data.transfers.map((item: any) => {
-                const isBankTransfer = Boolean(item.toAccountId);
-                const cancelled = Boolean(item.deletedAt);
-                const fromName =
-                  item.fromAccount?.nickname ||
-                  item.fromAccount?.bank ||
-                  'Account';
-                const toName = isBankTransfer
-                  ? item.toAccount?.nickname ||
-                    item.toAccount?.bank ||
-                    'Account'
-                  : item.toPaymentSource?.name || 'Credit card';
-                return (
-                  <article
-                    className={`asset-row transfer-history-row ${cancelled ? 'transfer-cancelled' : ''}`}
-                    key={item.id}
-                  >
-                    <div className="transfer-history-detail">
-                      <strong>
-                        {fromName} →{' '}
-                        {isBankTransfer ? toName : `Repay ${toName}`}
-                      </strong>
-                      <p>
-                        {formatDateInIst(item.date)}
-                        {item.description ? ` · ${item.description}` : ''}
-                      </p>
-                      {cancelled && item.deletedAt && (
-                        <p>Cancelled {formatDateInIst(item.deletedAt)}</p>
-                      )}
-                    </div>
-                    <div className="asset-row-actions transfer-history-actions">
-                      <b>{currency(item.amount)}</b>
-                      {cancelled ? (
-                        <span className="transfer-status">Cancelled</span>
-                      ) : isBankTransfer ? (
-                        <div className="inline-actions">
-                          <button
-                            className="secondary-button"
-                            type="button"
-                            onClick={() => {
-                              setEditingTransfer(item);
-                              setTransfer({
-                                from: item.fromAccountId,
-                                to: `account:${item.toAccountId}`,
-                                amount: String(item.amount),
-                                description: item.description || '',
-                              });
-                              setError('');
-                              setTransferOpen(true);
-                            }}
-                          >
-                            Edit
-                          </button>
-                          <button
-                            className="secondary-button danger-button"
-                            type="button"
-                            onClick={() => void cancelTransfer(item)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="transfer-status">Card repayment</span>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            ) : (
-              <EmptyState
-                title="No transfers yet"
-                detail="Completed transfers and card repayments will appear here."
-              />
-            )}
-          </section>
+              {data.transfers.length ? (
+                data.transfers.map((item: any) => {
+                  const isBankTransfer = Boolean(item.toAccountId);
+                  const cancelled = Boolean(item.deletedAt);
+                  const fromName =
+                    item.fromAccount?.nickname ||
+                    item.fromAccount?.bank ||
+                    'Account';
+                  const toName = isBankTransfer
+                    ? item.toAccount?.nickname ||
+                      item.toAccount?.bank ||
+                      'Account'
+                    : item.toPaymentSource?.name || 'Credit card';
+                  return (
+                    <article
+                      className={`asset-row transfer-history-row ${cancelled ? 'transfer-cancelled' : ''}`}
+                      key={item.id}
+                    >
+                      <div className="transfer-history-detail">
+                        <strong>
+                          {fromName} →{' '}
+                          {isBankTransfer ? toName : `Repay ${toName}`}
+                        </strong>
+                        <p>
+                          {formatDateInIst(item.date)}
+                          {item.description ? ` · ${item.description}` : ''}
+                        </p>
+                        {cancelled && item.deletedAt && (
+                          <p>Cancelled {formatDateInIst(item.deletedAt)}</p>
+                        )}
+                      </div>
+                      <div className="asset-row-actions transfer-history-actions">
+                        <b>{currency(item.amount)}</b>
+                        {cancelled ? (
+                          <span className="transfer-status">Cancelled</span>
+                        ) : isBankTransfer ? (
+                          <div className="inline-actions">
+                            <button
+                              className="secondary-button"
+                              type="button"
+                              onClick={() => {
+                                setEditingTransfer(item);
+                                setTransfer({
+                                  from: item.fromAccountId,
+                                  to: `account:${item.toAccountId}`,
+                                  amount: String(item.amount),
+                                  description: item.description || '',
+                                });
+                                setError('');
+                                setTransferOpen(true);
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="secondary-button danger-button"
+                              type="button"
+                              onClick={() => void cancelTransfer(item)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="transfer-status">
+                            Card repayment
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
+              ) : (
+                <EmptyState
+                  title="No transfers yet"
+                  detail="Completed transfers and card repayments will appear here."
+                />
+              )}
+            </section>
+          </div>
         </>
       )}
       {transferOpen && (
@@ -6009,18 +6382,51 @@ function MyMoneyPage({ token }: { token: string }) {
         <div className="modal-backdrop">
           <section className="modal">
             <div className="modal-header">
-              <h2>Add asset</h2>
-              <button className="icon-button" onClick={() => setOpen(false)}>
+              <h2>
+                {editingAccount
+                  ? 'Edit savings account'
+                  : editingOtherAsset
+                    ? 'Edit other asset'
+                    : 'Add asset'}
+              </h2>
+              <button
+                className="icon-button"
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setEditingAccount(undefined);
+                  setEditingOtherAsset(undefined);
+                }}
+              >
                 ×
               </button>
             </div>
             <form className="form-grid" onSubmit={submit}>
               <label>
                 Asset type
-                <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                <select
+                  value={kind}
+                  onChange={(e) => {
+                    setKind(e.target.value);
+                    setEditingAccount(undefined);
+                    setEditingOtherAsset(undefined);
+                    setForm(
+                      e.target.value === 'otherAsset'
+                        ? {
+                            assetType: 'PPF',
+                            valueAsOf: dateKey(new Date()),
+                          }
+                        : {},
+                    );
+                  }}
+                  disabled={Boolean(editingAccount || editingOtherAsset)}
+                >
                   <option value="account">Savings account</option>
                   <option value="deposit">Fixed deposit</option>
                   <option value="fund">Mutual fund</option>
+                  <option value="otherAsset">
+                    EPF, PPF, VPF, or custom asset
+                  </option>
                 </select>
               </label>
               {kind === 'account' ? (
@@ -6048,6 +6454,8 @@ function MyMoneyPage({ token }: { token: string }) {
                     Current balance (INR, ₹)
                     <input
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={form.currentBalance || ''}
                       onChange={(e) =>
                         setForm({ ...form, currentBalance: e.target.value })
@@ -6059,6 +6467,8 @@ function MyMoneyPage({ token }: { token: string }) {
                     Minimum balance (INR, ₹)
                     <input
                       type="number"
+                      min="0"
+                      step="0.01"
                       value={form.minimumBalance || ''}
                       onChange={(e) =>
                         setForm({ ...form, minimumBalance: e.target.value })
@@ -6135,7 +6545,7 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                 </>
-              ) : (
+              ) : kind === 'fund' ? (
                 <>
                   <label>
                     Fund name
@@ -6224,9 +6634,123 @@ function MyMoneyPage({ token }: { token: string }) {
                     />
                   </label>
                 </>
+              ) : (
+                <>
+                  <label>
+                    Provident fund or asset type
+                    <select
+                      value={form.assetType || 'PPF'}
+                      onChange={(e) =>
+                        setForm({ ...form, assetType: e.target.value })
+                      }
+                      required
+                    >
+                      <option value="EPF">EPF</option>
+                      <option value="PPF">PPF</option>
+                      <option value="VPF">VPF</option>
+                      <option value="CUSTOM">Custom asset</option>
+                    </select>
+                  </label>
+                  <label>
+                    Asset name
+                    <input
+                      value={form.name || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, name: e.target.value })
+                      }
+                      placeholder={
+                        form.assetType === 'CUSTOM'
+                          ? 'e.g. National Savings Certificate'
+                          : 'e.g. Employer EPF account'
+                      }
+                      maxLength={100}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Provider / institution (optional)
+                    <input
+                      value={form.provider || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, provider: e.target.value })
+                      }
+                      maxLength={100}
+                    />
+                  </label>
+                  <label>
+                    Account reference (optional)
+                    <input
+                      value={form.accountReference || ''}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          accountReference: e.target.value,
+                        })
+                      }
+                      maxLength={100}
+                    />
+                    <small>
+                      Use a partial reference only; never enter a password, PIN,
+                      or full identity number.
+                    </small>
+                  </label>
+                  <label>
+                    Total contributions / invested amount (INR, ₹, optional)
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.investedAmount || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, investedAmount: e.target.value })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Current value (INR, ₹)
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.currentValue || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, currentValue: e.target.value })
+                      }
+                      required
+                    />
+                  </label>
+                  <label>
+                    Value as of
+                    <input
+                      type="date"
+                      value={form.valueAsOf || dateKey(new Date())}
+                      onChange={(e) =>
+                        setForm({ ...form, valueAsOf: e.target.value })
+                      }
+                      required
+                    />
+                  </label>
+                  <label>
+                    Notes (optional)
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      value={form.notes || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, notes: e.target.value })
+                      }
+                    />
+                  </label>
+                  <p className="muted">
+                    Values are entered and updated manually. This asset is
+                    included in Net assets using its current value.
+                  </p>
+                </>
               )}
               <button className="primary-button wide" type="submit">
-                Save asset
+                {editingAccount || editingOtherAsset
+                  ? 'Save changes'
+                  : 'Save asset'}
               </button>
             </form>
           </section>
