@@ -4889,6 +4889,10 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
   const [editingOtherAsset, setEditingOtherAsset] = useState<any>();
   const [fundAmount, setFundAmount] = useState('');
   const [fundUnits, setFundUnits] = useState('');
+  const [fundName, setFundName] = useState('');
+  const [fundFolio, setFundFolio] = useState('');
+  const [fundAmc, setFundAmc] = useState('');
+  const [fundStartedAt, setFundStartedAt] = useState('');
   const [editingFundScheme, setEditingFundScheme] =
     useState<FundSchemeOption | null>(null);
   const [editingCash, setEditingCash] = useState<Source>();
@@ -5188,15 +5192,23 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
       await api(token, `/api/my-money/funds/${editingFund.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          name: fundName,
+          folio: fundFolio || null,
+          amc: fundAmc || null,
           amount: Number(fundAmount),
           units: fundUnits ? Number(fundUnits) : null,
           schemeCode: editingFundScheme?.schemeCode ?? null,
           schemeName: editingFundScheme?.schemeName ?? null,
+          startedAt: fundStartedAt,
         }),
       });
       setEditingFund(undefined);
       setFundAmount('');
       setFundUnits('');
+      setFundName('');
+      setFundFolio('');
+      setFundAmc('');
+      setFundStartedAt('');
       setEditingFundScheme(null);
       setFundHistory({});
       setHistoryFundId('');
@@ -5225,6 +5237,10 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
         setEditingFund(undefined);
         setFundAmount('');
         setFundUnits('');
+        setFundName('');
+        setFundFolio('');
+        setFundAmc('');
+        setFundStartedAt('');
         setEditingFundScheme(null);
       }
       if (historyFundId === fund.id) setHistoryFundId('');
@@ -5973,6 +5989,12 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                               setFundUnits(
                                 f.units == null ? '' : String(f.units),
                               );
+                              setFundName(f.name || '');
+                              setFundFolio(f.folio || '');
+                              setFundAmc(f.amc || '');
+                              setFundStartedAt(
+                                f.startedAt ? dateKey(f.startedAt) : '',
+                              );
                               setEditingFundScheme(
                                 f.schemeCode && f.schemeName
                                   ? {
@@ -6567,7 +6589,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                     />
                   </label>
                   <label>
-                    AMC
+                    AMC (Optional)
                     <input
                       value={form.amc || ''}
                       onChange={(e) =>
@@ -6766,6 +6788,10 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                 type="button"
                 onClick={() => {
                   setEditingFund(undefined);
+                  setFundName('');
+                  setFundFolio('');
+                  setFundAmc('');
+                  setFundStartedAt('');
                   setEditingFundScheme(null);
                 }}
               >
@@ -6781,6 +6807,28 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
               NAV.
             </p>
             <form className="form-grid" onSubmit={updateFundHolding}>
+              <label>
+                Fund name
+                <input
+                  value={fundName}
+                  onChange={(e) => setFundName(e.target.value)}
+                  required
+                />
+              </label>
+              <label>
+                Folio number
+                <input
+                  value={fundFolio}
+                  onChange={(e) => setFundFolio(e.target.value)}
+                />
+              </label>
+              <label>
+                AMC (Optional)
+                <input
+                  value={fundAmc}
+                  onChange={(e) => setFundAmc(e.target.value)}
+                />
+              </label>
               <FundSchemePicker
                 key={editingFund.id}
                 token={token}
@@ -6812,6 +6860,15 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                   step="0.0001"
                   value={fundUnits}
                   onChange={(e) => setFundUnits(e.target.value)}
+                />
+              </label>
+              <label>
+                Started at
+                <input
+                  type="date"
+                  value={fundStartedAt}
+                  onChange={(e) => setFundStartedAt(e.target.value)}
+                  required
                 />
               </label>
               <button className="primary-button wide" type="submit">

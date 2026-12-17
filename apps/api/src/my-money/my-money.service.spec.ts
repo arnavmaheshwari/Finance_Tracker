@@ -329,6 +329,28 @@ describe('MyMoneyService', () => {
     ).resolves.toEqual({ id: 'fund-1', amount: 125000 });
   });
 
+  it('updates all editable mutual fund holding details', async () => {
+    const repository = {
+      updateFund: vi.fn(async (_userId, _id, data) => data),
+    };
+    const service = new MyMoneyService(repository as never);
+
+    await expect(
+      service.updateFund('user-a', 'fund-1', {
+        amount: 125000,
+        name: 'My retirement fund',
+        folio: '123456',
+        amc: 'Example AMC',
+        startedAt: '2026-06-15',
+      }),
+    ).resolves.toMatchObject({
+      name: 'My retirement fund',
+      folio: '123456',
+      amc: 'Example AMC',
+      startedAt: new Date('2026-06-15T00:00:00.000Z'),
+    });
+  });
+
   it('passes mutual fund removal to the repository', async () => {
     const repository = {
       deleteFund: vi.fn(async () => ({ success: true })),

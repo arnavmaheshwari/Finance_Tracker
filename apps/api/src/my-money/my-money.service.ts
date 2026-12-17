@@ -102,6 +102,10 @@ export interface MutualFundUpdateInput {
   units?: number | null;
   schemeCode?: number | null;
   schemeName?: string | null;
+  name?: string;
+  folio?: string | null;
+  amc?: string | null;
+  startedAt?: string;
 }
 
 export const OTHER_ASSET_TYPES = ['EPF', 'PPF', 'VPF', 'CUSTOM'] as const;
@@ -311,6 +315,44 @@ export class MyMoneyService {
     if (!Number.isFinite(input.amount) || input.amount < 0) {
       throw new BadRequestException('Invested amount must be zero or more');
     }
+    if (input.name !== undefined) {
+      const name = input.name.trim();
+      if (!name || name.length > 100) {
+        throw new BadRequestException(
+          'Fund name must contain 1 to 100 characters',
+        );
+      }
+    }
+    for (const [label, value] of [
+      ['Folio number', input.folio],
+      ['AMC', input.amc],
+    ] as const) {
+      if (value !== undefined && value !== null && value.length > 100) {
+        throw new BadRequestException(`${label} must be 100 characters or fewer`);
+      }
+    }
+    let startedAt: Date | undefined;
+    if (input.startedAt !== undefined) {
+      const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.startedAt);
+      startedAt = dateMatch
+        ? new Date(
+            Date.UTC(
+              Number(dateMatch[1]),
+              Number(dateMatch[2]) - 1,
+              Number(dateMatch[3]),
+            ),
+          )
+        : new Date(Number.NaN);
+      if (
+        !dateMatch ||
+        Number.isNaN(startedAt.getTime()) ||
+        startedAt.getUTCFullYear() !== Number(dateMatch[1]) ||
+        startedAt.getUTCMonth() !== Number(dateMatch[2]) - 1 ||
+        startedAt.getUTCDate() !== Number(dateMatch[3])
+      ) {
+        throw new BadRequestException('Enter a valid start date');
+      }
+    }
     if (
       input.units !== undefined &&
       input.units !== null &&
@@ -340,6 +382,12 @@ export class MyMoneyService {
     }
     return this.repository.updateFund(userId, id, {
       amount: input.amount,
+      ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+      ...(input.folio !== undefined
+        ? { folio: input.folio?.trim() || null }
+        : {}),
+      ...(input.amc !== undefined ? { amc: input.amc?.trim() || null } : {}),
+      ...(startedAt !== undefined ? { startedAt } : {}),
       ...(input.units !== undefined ? { units: input.units } : {}),
       ...(input.schemeCode !== undefined
         ? {
