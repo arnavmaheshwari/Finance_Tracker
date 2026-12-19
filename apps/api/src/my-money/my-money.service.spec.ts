@@ -117,6 +117,7 @@ describe('MyMoneyService', () => {
       funds: vi.fn(async () => []),
       deposits: vi.fn(async () => []),
       otherAssets: vi.fn(async () => []),
+      insurancePolicies: vi.fn(async () => []),
       accounts: vi.fn(async () => [
         {
           id: 'savings-1',
@@ -142,6 +143,7 @@ describe('MyMoneyService', () => {
       funds: vi.fn(async () => []),
       deposits: vi.fn(async () => []),
       otherAssets: vi.fn(async () => []),
+      insurancePolicies: vi.fn(async () => []),
       accounts: vi.fn(async () => [{ currentBalance: 1000 }]),
       trackedSources: vi.fn(async () => [
         { type: 'PREPAID_CARD', currentBalance: 250 },
@@ -170,6 +172,9 @@ describe('MyMoneyService', () => {
         { id: 'ppf-1', currentValue: '25000.00' },
         { id: 'epf-1', currentValue: '40000.00' },
       ]),
+      insurancePolicies: vi.fn(async () => [
+        { id: 'insurance-1', sumInsured: '1000000.00' },
+      ]),
       accounts: vi.fn(async () => [{ currentBalance: 5000 }]),
       trackedSources: vi.fn(async () => []),
       transferHistory: vi.fn(async () => []),
@@ -181,7 +186,9 @@ describe('MyMoneyService', () => {
         otherAssets: 65000,
         allAssets: 70000,
         netWorth: 70000,
+        mutualFunds: 0,
       },
+      insurancePolicies: [{ id: 'insurance-1', sumInsured: '1000000.00' }],
       otherAssets: [
         { id: 'ppf-1', currentValue: '25000.00' },
         { id: 'epf-1', currentValue: '40000.00' },
@@ -199,24 +206,46 @@ describe('MyMoneyService', () => {
       lastNavDate: new Date('2026-11-28T00:00:00.000Z'),
       navSyncedAt: new Date('2026-11-29T00:00:00.000Z'),
     };
+    const fallbackFund = {
+      id: 'fund-2',
+      amount: '500.00',
+      units: '2',
+      lastNav: null,
+      lastNavDate: null,
+      navSyncedAt: null,
+    };
     const service = new MyMoneyService({
-      funds: vi.fn(async () => [storedFund]),
+      funds: vi.fn(async () => [storedFund, fallbackFund]),
       deposits: vi.fn(async () => []),
       otherAssets: vi.fn(async () => []),
+      insurancePolicies: vi.fn(async () => []),
       accounts: vi.fn(async () => []),
       trackedSources: vi.fn(async () => []),
       transferHistory: vi.fn(async () => []),
     } as never);
 
     await expect(service.overview('user-a')).resolves.toMatchObject({
-      funds: [
+      totals: {
+        mutualFunds: 1503.125,
+        mutualFundsInvested: 1500,
+        mutualFundsUsingInvestedFallback: 1,
+        allAssets: 1503.125,
+        netWorth: 1503.125,
+      },
+      funds: expect.arrayContaining([
         {
           ...storedFund,
           currentNav: storedFund.lastNav,
           navDate: storedFund.lastNavDate,
           lastNavSyncedAt: storedFund.navSyncedAt,
         },
-      ],
+        {
+          ...fallbackFund,
+          currentNav: null,
+          navDate: null,
+          lastNavSyncedAt: null,
+        },
+      ]),
     });
   });
 
@@ -405,6 +434,43 @@ describe('MyMoneyService', () => {
         currentValue: 10500,
       }),
     );
+  });
+
+  it('creates insurance policies with valid dates and coverage', async () => {
+    const repository = {
+      createInsurancePolicy: vi.fn(async (_userId, data) => data),
+    };
+    const service = new MyMoneyService(repository as never);
+    const input = {
+      name: 'Term life policy',
+      institution: 'Example Life',
+      startDate: '2026-01-01',
+      maturityDate: '2046-01-01',
+      sumInsured: 2500000,
+    };
+
+    await expect(
+      service.createInsurancePolicy('user-a', input),
+    ).resolves.toMatchObject({
+      name: input.name,
+      institution: input.institution,
+      startDate: new Date('2026-01-01T00:00:00.000Z'),
+      maturityDate: new Date('2046-01-01T00:00:00.000Z'),
+      sumInsured: input.sumInsured,
+    });
+    expect(repository.createInsurancePolicy).toHaveBeenCalledWith(
+      'user-a',
+      expect.objectContaining({ sumInsured: input.sumInsured }),
+    );
+    await expect(
+      service.createInsurancePolicy('user-a', {
+        ...input,
+        maturityDate: '2025-12-31',
+      }),
+    ).rejects.toThrow('Enter valid dates with maturity after the start date');
+    await expect(
+      service.createInsurancePolicy('user-a', { ...input, sumInsured: 0 }),
+    ).rejects.toThrow('Sum insured must be greater than zero');
   });
 
   it('rejects invalid custom asset type, negative values, and invalid value dates', async () => {

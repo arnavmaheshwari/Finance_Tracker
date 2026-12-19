@@ -16,8 +16,12 @@ database. Optional AI features use a locally running Ollama model.
   entries, review monthly category totals, and export CSV.
 - **Accounts and assets:** track savings balances and minimums, cash, Pluxee,
   credit-card limits, fixed deposits, mutual-fund holdings with manually
-  synced MFapi.in NAV valuations, and manually valued EPF, PPF, VPF, or custom
-  assets. Edit or remove savings accounts while retaining their historical
+  synced MFapi.in NAV valuations, manually valued EPF, PPF, VPF, or custom
+  assets, and insurance policy coverage. Mutual funds use cached units × NAV
+  in net assets; funds without a cached NAV or units fall back to invested
+  amount and are identified as estimates. Insurance sum insured is tracked
+  separately and is not counted as net assets before a payout is received.
+  Edit or remove savings accounts while retaining their historical
   transactions and transfers. Rearrange My Money panels with drag handles or
   arrow controls; panel order is saved per user.
 - **Transfers:** move money between tracked bank accounts and record a
@@ -123,7 +127,7 @@ reminder-alert/history and token-revocation support, plus the missing MFapi
 scheme metadata and NAV-history table without deleting existing records.
 Existing mutual-fund units and cached NAV fields are retained; they do not need
 to be re-entered. They also add EPF/PPF/VPF/custom asset records and a per-user
-My Money panel-layout table.
+My Money panel-layout table, plus insurance policy records.
 
 ### 4. Start the app
 

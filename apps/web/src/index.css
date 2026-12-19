@@ -1158,6 +1158,12 @@ td small {
   color: var(--muted);
   font-size: 12px;
 }
+.my-money-valuation-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .asset-row {
   min-height: 62px;
   border-top: 1px solid var(--border);

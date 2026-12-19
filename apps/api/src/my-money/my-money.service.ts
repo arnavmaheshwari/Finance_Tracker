@@ -120,6 +120,7 @@ export const MY_MONEY_PANEL_ORDER = [
   'fixed-deposits',
   'closed-fixed-deposits',
   'other-assets',
+  'insurance',
   'mutual-funds',
   'transfer-history',
 ] as const;
@@ -133,6 +134,14 @@ export interface OtherAssetInput {
   currentValue: number;
   valueAsOf: string;
   notes?: string | null;
+}
+
+export interface InsurancePolicyInput {
+  name: string;
+  institution: string;
+  startDate: string;
+  maturityDate: string;
+  sumInsured: number;
 }
 
 @Injectable()
@@ -178,16 +187,38 @@ export class MyMoneyService {
   }
 
   async overview(userId: string) {
-    const [funds, deposits, otherAssets, accounts, paymentSources, transfers] =
-      await Promise.all([
-        this.repository.funds(userId),
-        this.repository.deposits(userId),
-        this.repository.otherAssets(userId),
-        this.repository.accounts(userId),
-        this.repository.trackedSources(userId),
-        this.repository.transferHistory(userId),
-      ]);
-    const fundTotal = funds.reduce((sum, fund) => sum + Number(fund.amount), 0);
+    const [
+      funds,
+      deposits,
+      otherAssets,
+      insurancePolicies,
+      accounts,
+      paymentSources,
+      transfers,
+    ] = await Promise.all([
+      this.repository.funds(userId),
+      this.repository.deposits(userId),
+      this.repository.otherAssets(userId),
+      this.repository.insurancePolicies(userId),
+      this.repository.accounts(userId),
+      this.repository.trackedSources(userId),
+      this.repository.transferHistory(userId),
+    ]);
+    const investedFundTotal = funds.reduce(
+      (sum, fund) => sum + Number(fund.amount),
+      0,
+    );
+    const fundsUsingInvestedFallback = funds.filter(
+      (fund) => fund.units == null || fund.lastNav == null,
+    ).length;
+    const fundTotal = funds.reduce(
+      (sum, fund) =>
+        sum +
+        (fund.units == null || fund.lastNav == null
+          ? Number(fund.amount)
+          : Number(fund.units) * Number(fund.lastNav)),
+      0,
+    );
     const depositTotal = deposits
       .filter((deposit) => !deposit.closed)
       .reduce((sum, deposit) => sum + Number(deposit.principal), 0);
@@ -235,6 +266,8 @@ export class MyMoneyService {
     return {
       totals: {
         mutualFunds: fundTotal,
+        mutualFundsInvested: investedFundTotal,
+        mutualFundsUsingInvestedFallback: fundsUsingInvestedFallback,
         fixedDeposits: depositTotal,
         otherAssets: otherAssetTotal,
         savings: savingsTotal,
@@ -251,6 +284,7 @@ export class MyMoneyService {
       })),
       deposits,
       otherAssets,
+      insurancePolicies,
       accounts,
       paymentSources,
       transfers,
@@ -328,7 +362,9 @@ export class MyMoneyService {
       ['AMC', input.amc],
     ] as const) {
       if (value !== undefined && value !== null && value.length > 100) {
-        throw new BadRequestException(`${label} must be 100 characters or fewer`);
+        throw new BadRequestException(
+          `${label} must be 100 characters or fewer`,
+        );
       }
     }
     let startedAt: Date | undefined;
@@ -571,6 +607,82 @@ export class MyMoneyService {
 
   deleteOtherAsset(userId: string, id: string) {
     return this.repository.deleteOtherAsset(userId, id);
+  }
+
+  async createInsurancePolicy(userId: string, input: InsurancePolicyInput) {
+    return this.repository.createInsurancePolicy(
+      userId,
+      this.normalizeInsurancePolicy(input),
+    );
+  }
+
+  async updateInsurancePolicy(
+    userId: string,
+    id: string,
+    input: InsurancePolicyInput,
+  ) {
+    return this.repository.updateInsurancePolicy(
+      userId,
+      id,
+      this.normalizeInsurancePolicy(input),
+    );
+  }
+
+  deleteInsurancePolicy(userId: string, id: string) {
+    return this.repository.deleteInsurancePolicy(userId, id);
+  }
+
+  private normalizeInsurancePolicy(input: InsurancePolicyInput) {
+    if (!input || typeof input !== 'object') {
+      throw new BadRequestException('Enter insurance policy details');
+    }
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    const institution =
+      typeof input.institution === 'string' ? input.institution.trim() : '';
+    if (!name || name.length > 100) {
+      throw new BadRequestException(
+        'Policy name must contain 1 to 100 characters',
+      );
+    }
+    if (!institution || institution.length > 100) {
+      throw new BadRequestException(
+        'Institution must contain 1 to 100 characters',
+      );
+    }
+    if (!Number.isFinite(input.sumInsured) || input.sumInsured <= 0) {
+      throw new BadRequestException('Sum insured must be greater than zero');
+    }
+    const parseDate = (value: string) => {
+      const match =
+        typeof value === 'string'
+          ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+          : null;
+      if (!match) return null;
+      const [, yearText, monthText, dayText] = match;
+      const year = Number(yearText);
+      const month = Number(monthText);
+      const day = Number(dayText);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      return date.getUTCFullYear() === year &&
+        date.getUTCMonth() === month - 1 &&
+        date.getUTCDate() === day
+        ? date
+        : null;
+    };
+    const startDate = parseDate(input.startDate);
+    const maturityDate = parseDate(input.maturityDate);
+    if (!startDate || !maturityDate || maturityDate <= startDate) {
+      throw new BadRequestException(
+        'Enter valid dates with maturity after the start date',
+      );
+    }
+    return {
+      name,
+      institution,
+      startDate,
+      maturityDate,
+      sumInsured: input.sumInsured,
+    };
   }
 
   private normalizeOtherAsset(input: OtherAssetInput) {

@@ -3,6 +3,57 @@ import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MyMoneyRepository } from './my-money.repository';
 
+describe('MyMoneyRepository insurance policies', () => {
+  it('creates policies for the authenticated user', async () => {
+    const policy = { id: 'policy-1', userId: 'user-a' };
+    const prisma = {
+      insurancePolicy: {
+        create: vi.fn(async () => policy),
+      },
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await expect(
+      repository.createInsurancePolicy('user-a', {
+        name: 'Term life',
+        institution: 'Example Life',
+        startDate: new Date('2026-01-01T00:00:00.000Z'),
+        maturityDate: new Date('2046-01-01T00:00:00.000Z'),
+        sumInsured: 2500000,
+      }),
+    ).resolves.toBe(policy);
+    expect(prisma.insurancePolicy.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        userId: 'user-a',
+        name: 'Term life',
+      }),
+    });
+  });
+
+  it('soft-deletes only active policies belonging to the user', async () => {
+    const prisma = {
+      insurancePolicy: {
+        updateMany: vi
+          .fn()
+          .mockResolvedValueOnce({ count: 1 })
+          .mockResolvedValueOnce({ count: 0 }),
+      },
+    };
+    const repository = new MyMoneyRepository(prisma as never);
+
+    await expect(
+      repository.deleteInsurancePolicy('user-a', 'policy-1'),
+    ).resolves.toEqual({ success: true });
+    expect(prisma.insurancePolicy.updateMany).toHaveBeenCalledWith({
+      where: { id: 'policy-1', userId: 'user-a', deletedAt: null },
+      data: { deletedAt: expect.any(Date) },
+    });
+    await expect(
+      repository.deleteInsurancePolicy('user-a', 'other-users-policy'),
+    ).rejects.toThrow('Insurance policy not found');
+  });
+});
+
 describe('MyMoneyRepository savings account management', () => {
   it('updates only the active savings account owned by the user', async () => {
     const account = { id: 'account-1', bank: 'ICICI Bank' };

@@ -194,6 +194,22 @@ model OtherAsset {
   @@index([type])
 }
 
+model InsurancePolicy {
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  institution  String
+  startDate    DateTime
+  maturityDate DateTime
+  sumInsured   Decimal   @db.Decimal(18, 2)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  @@index([userId])
+  @@index([maturityDate])
+}
+
 model MyMoneyLayout {
   id         String   @id @default(cuid())
   userId     String   @unique

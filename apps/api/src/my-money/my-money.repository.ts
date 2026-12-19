@@ -44,6 +44,48 @@ export class MyMoneyRepository {
     });
   }
 
+  insurancePolicies(userId: string) {
+    return this.prisma.insurancePolicy.findMany({
+      where: { userId, deletedAt: null },
+      orderBy: [{ maturityDate: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  createInsurancePolicy(
+    userId: string,
+    data: Omit<Prisma.InsurancePolicyUncheckedCreateInput, 'userId'>,
+  ) {
+    return this.prisma.insurancePolicy.create({ data: { ...data, userId } });
+  }
+
+  async updateInsurancePolicy(
+    userId: string,
+    id: string,
+    data: Prisma.InsurancePolicyUpdateManyMutationInput,
+  ) {
+    const updated = await this.prisma.insurancePolicy.updateMany({
+      where: { id, userId, deletedAt: null },
+      data,
+    });
+    if (updated.count === 0)
+      throw new BadRequestException('Insurance policy not found');
+    const policy = await this.prisma.insurancePolicy.findFirst({
+      where: { id, userId, deletedAt: null },
+    });
+    if (!policy) throw new BadRequestException('Insurance policy not found');
+    return policy;
+  }
+
+  async deleteInsurancePolicy(userId: string, id: string) {
+    const deleted = await this.prisma.insurancePolicy.updateMany({
+      where: { id, userId, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (deleted.count === 0)
+      throw new BadRequestException('Insurance policy not found');
+    return { success: true };
+  }
+
   createOtherAsset(
     userId: string,
     data: Omit<Prisma.OtherAssetUncheckedCreateInput, 'userId'>,

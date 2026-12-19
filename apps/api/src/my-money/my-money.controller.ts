@@ -14,6 +14,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   FixedDepositUpdateInput,
+  InsurancePolicyInput,
   MutualFundUpdateInput,
   MyMoneyService,
   OtherAssetInput,
@@ -132,6 +133,31 @@ export class MyMoneyController {
     @Param('id') id: string,
   ) {
     return this.service.deleteOtherAsset(req.user.sub, id);
+  }
+
+  @Post('insurance-policies')
+  createInsurancePolicy(
+    @Req() req: { user: { sub: string } },
+    @Body() body: InsurancePolicyInput,
+  ) {
+    return this.service.createInsurancePolicy(req.user.sub, body);
+  }
+
+  @Patch('insurance-policies/:id')
+  updateInsurancePolicy(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+    @Body() body: InsurancePolicyInput,
+  ) {
+    return this.service.updateInsurancePolicy(req.user.sub, id, body);
+  }
+
+  @Delete('insurance-policies/:id')
+  deleteInsurancePolicy(
+    @Req() req: { user: { sub: string } },
+    @Param('id') id: string,
+  ) {
+    return this.service.deleteInsurancePolicy(req.user.sub, id);
   }
 
   @Post('accounts')

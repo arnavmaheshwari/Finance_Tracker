@@ -51,6 +51,7 @@ export const DEFAULT_MY_MONEY_PANEL_ORDER = [
   'fixed-deposits',
   'closed-fixed-deposits',
   'other-assets',
+  'insurance',
   'mutual-funds',
   'transfer-history',
 ];
@@ -4885,6 +4886,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
   const [kind, setKind] = useState('account');
   const [form, setForm] = useState<Record<string, string>>({});
   const [editingAccount, setEditingAccount] = useState<any>();
+  const [editingInsurancePolicy, setEditingInsurancePolicy] = useState<any>();
   const [editingFund, setEditingFund] = useState<any>();
   const [editingOtherAsset, setEditingOtherAsset] = useState<any>();
   const [fundAmount, setFundAmount] = useState('');
@@ -5043,7 +5045,9 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
           ? '/deposits'
           : kind === 'otherAsset'
             ? `/other-assets${editingOtherAsset ? `/${editingOtherAsset.id}` : ''}`
-            : `/accounts${editingAccount ? `/${editingAccount.id}` : ''}`;
+            : kind === 'insurance'
+              ? `/insurance-policies${editingInsurancePolicy ? `/${editingInsurancePolicy.id}` : ''}`
+              : `/accounts${editingAccount ? `/${editingAccount.id}` : ''}`;
     const body =
       kind === 'fund'
         ? {
@@ -5066,29 +5070,41 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
               valueAsOf: form.valueAsOf,
               notes: form.notes || null,
             }
-          : kind === 'account'
+          : kind === 'insurance'
             ? {
-                bank: form.bank,
-                nickname: form.nickname || null,
-                currentBalance: Number(form.currentBalance),
-                minimumBalance: Number(form.minimumBalance),
+                name: form.name,
+                institution: form.institution,
+                startDate: form.startDate,
+                maturityDate: form.maturityDate,
+                sumInsured: Number(form.sumInsured),
               }
-            : {
-                ...form,
-                principal: Number(form.principal),
-                interestRate: Number(form.interestRate),
-                maturityAmount: Number(form.maturityAmount),
-                currentBalance: Number(form.currentBalance),
-                minimumBalance: Number(form.minimumBalance),
-              };
+            : kind === 'account'
+              ? {
+                  bank: form.bank,
+                  nickname: form.nickname || null,
+                  currentBalance: Number(form.currentBalance),
+                  minimumBalance: Number(form.minimumBalance),
+                }
+              : {
+                  ...form,
+                  principal: Number(form.principal),
+                  interestRate: Number(form.interestRate),
+                  maturityAmount: Number(form.maturityAmount),
+                  currentBalance: Number(form.currentBalance),
+                  minimumBalance: Number(form.minimumBalance),
+                };
     try {
       await api(token, `/api/my-money${endpoint}`, {
-        method: editingAccount || editingOtherAsset ? 'PATCH' : 'POST',
+        method:
+          editingAccount || editingOtherAsset || editingInsurancePolicy
+            ? 'PATCH'
+            : 'POST',
         body: JSON.stringify(body),
       });
       setOpen(false);
       setForm({});
       setEditingAccount(undefined);
+      setEditingInsurancePolicy(undefined);
       setEditingOtherAsset(undefined);
       setError('');
       await refresh();
@@ -5135,6 +5151,24 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove asset');
+    }
+  };
+  const deleteInsurancePolicy = async (policy: any) => {
+    if (
+      !window.confirm(`Remove "${policy.name}" insurance policy from My Money?`)
+    ) {
+      return;
+    }
+    try {
+      await api(token, `/api/my-money/insurance-policies/${policy.id}`, {
+        method: 'DELETE',
+      });
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Could not remove insurance policy',
+      );
     }
   };
   const submitTransfer = async (e: React.FormEvent) => {
@@ -5437,6 +5471,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
   );
   const funds: any[] = data?.funds || [];
   const otherAssets: any[] = data?.otherAssets || [];
+  const insurancePolicies: any[] = data?.insurancePolicies || [];
   const investedFundTotal = funds.reduce(
     (total, fund) => total + Number(fund.amount || 0),
     0,
@@ -5519,6 +5554,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
               type="button"
               onClick={() => {
                 setEditingAccount(undefined);
+                setEditingInsurancePolicy(undefined);
                 setEditingOtherAsset(undefined);
                 setKind('account');
                 setForm({});
@@ -5611,6 +5647,11 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
               tone="green"
             />
           </div>
+          <p className="my-money-valuation-note" role="status">
+            {data.totals.mutualFundsUsingInvestedFallback > 0
+              ? `Net assets use cached NAV values where available and invested amounts for ${data.totals.mutualFundsUsingInvestedFallback} fund${data.totals.mutualFundsUsingInvestedFallback === 1 ? '' : 's'} without a cached NAV or recorded units. Sync NAVs to refresh this estimate.`
+              : 'Net assets use the last synced NAV values for mutual funds. NAVs may be delayed; sync NAVs to refresh this estimate.'}
+          </p>
           <p className="my-money-layout-hint" role="status">
             Drag the ⠿ handle to rearrange panels, or use the arrow controls.
             Your layout is saved to your account
@@ -5877,6 +5918,73 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                 <EmptyState
                   title="No other assets"
                   detail="Add an EPF, PPF, VPF, or custom asset to include its current value in your net assets."
+                />
+              )}
+            </section>
+            <section
+              className="panel my-money-panel"
+              {...panelOrderProps('insurance')}
+            >
+              <div className="fund-panel-header">
+                <div>
+                  <h2>Insurance policies</h2>
+                  <p>
+                    Track coverage and maturity dates. Sum insured is not
+                    included in net assets until a payout is received.
+                  </p>
+                </div>
+                {panelControls('insurance', 'Insurance policies')}
+              </div>
+              {insurancePolicies.length ? (
+                insurancePolicies.map((policy) => (
+                  <div className="asset-row" key={policy.id}>
+                    <div className="fund-row-details">
+                      <strong>{policy.name}</strong>
+                      <p>{policy.institution}</p>
+                      <p>
+                        Starts {formatDateInIst(policy.startDate)} · Matures{' '}
+                        {formatDateInIst(policy.maturityDate)}
+                      </p>
+                    </div>
+                    <div className="asset-row-actions">
+                      <b>Sum insured {currency(policy.sumInsured)}</b>
+                      <div className="inline-actions">
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() => {
+                            setEditingInsurancePolicy(policy);
+                            setEditingAccount(undefined);
+                            setEditingOtherAsset(undefined);
+                            setKind('insurance');
+                            setForm({
+                              name: policy.name,
+                              institution: policy.institution,
+                              startDate: dateKey(policy.startDate),
+                              maturityDate: dateKey(policy.maturityDate),
+                              sumInsured: String(policy.sumInsured),
+                            });
+                            setOpen(true);
+                            setError('');
+                          }}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="secondary-button danger-button"
+                          type="button"
+                          onClick={() => void deleteInsurancePolicy(policy)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <EmptyState
+                  title="No insurance policies"
+                  detail="Add a policy to track its coverage and maturity."
                 />
               )}
             </section>
@@ -6407,9 +6515,11 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
               <h2>
                 {editingAccount
                   ? 'Edit savings account'
-                  : editingOtherAsset
-                    ? 'Edit other asset'
-                    : 'Add asset'}
+                  : editingInsurancePolicy
+                    ? 'Edit insurance policy'
+                    : editingOtherAsset
+                      ? 'Edit other asset'
+                      : 'Add asset'}
               </h2>
               <button
                 className="icon-button"
@@ -6417,6 +6527,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                 onClick={() => {
                   setOpen(false);
                   setEditingAccount(undefined);
+                  setEditingInsurancePolicy(undefined);
                   setEditingOtherAsset(undefined);
                 }}
               >
@@ -6431,6 +6542,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                   onChange={(e) => {
                     setKind(e.target.value);
                     setEditingAccount(undefined);
+                    setEditingInsurancePolicy(undefined);
                     setEditingOtherAsset(undefined);
                     setForm(
                       e.target.value === 'otherAsset'
@@ -6441,7 +6553,11 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                         : {},
                     );
                   }}
-                  disabled={Boolean(editingAccount || editingOtherAsset)}
+                  disabled={Boolean(
+                    editingAccount ||
+                    editingOtherAsset ||
+                    editingInsurancePolicy,
+                  )}
                 >
                   <option value="account">Savings account</option>
                   <option value="deposit">Fixed deposit</option>
@@ -6449,6 +6565,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                   <option value="otherAsset">
                     EPF, PPF, VPF, or custom asset
                   </option>
+                  <option value="insurance">Insurance policy</option>
                 </select>
               </label>
               {kind === 'account' ? (
@@ -6656,6 +6773,70 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                     />
                   </label>
                 </>
+              ) : kind === 'insurance' ? (
+                <>
+                  <label>
+                    Policy name
+                    <input
+                      value={form.name || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, name: e.target.value })
+                      }
+                      maxLength={100}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Institution / organization
+                    <input
+                      value={form.institution || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, institution: e.target.value })
+                      }
+                      maxLength={100}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Start date
+                    <input
+                      type="date"
+                      value={form.startDate || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, startDate: e.target.value })
+                      }
+                      required
+                    />
+                  </label>
+                  <label>
+                    Maturity date
+                    <input
+                      type="date"
+                      value={form.maturityDate || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, maturityDate: e.target.value })
+                      }
+                      required
+                    />
+                  </label>
+                  <label>
+                    Sum insured (INR, ₹)
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={form.sumInsured || ''}
+                      onChange={(e) =>
+                        setForm({ ...form, sumInsured: e.target.value })
+                      }
+                      required
+                    />
+                    <small>
+                      Coverage amount only; it is not counted in net assets
+                      until a payout is received.
+                    </small>
+                  </label>
+                </>
               ) : (
                 <>
                   <label>
@@ -6770,7 +6951,7 @@ function MyMoneyPage({ token, userId }: { token: string; userId: string }) {
                 </>
               )}
               <button className="primary-button wide" type="submit">
-                {editingAccount || editingOtherAsset
+                {editingAccount || editingOtherAsset || editingInsurancePolicy
                   ? 'Save changes'
                   : 'Save asset'}
               </button>
